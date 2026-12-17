@@ -1,0 +1,13 @@
+# Checkov configuration. scripts/check.ps1 runs:
+#   checkov --config-file .checkov.yaml
+#
+# Every skipped check must be documented twice:
+#   1. inline in the resource:  # checkov:skip=<CHECK_ID>: <reason>
+#   2. in the register in docs/adr/0007-checkov-exceptions.md
+# Never skip a check globally in this file.
+directory:
+  - .
+framework:
+  - terraform
+compact: true
+quiet: true

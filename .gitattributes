@@ -1,0 +1,10 @@
+# Store and check out every text file with LF line endings.
+# Bash user_data scripts fail with CRLF, and Terraform tooling expects LF.
+* text=auto eol=lf
+
+# Binary files: never convert line endings.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.zip  binary

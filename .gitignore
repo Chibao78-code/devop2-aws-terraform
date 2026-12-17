@@ -1,0 +1,47 @@
+# --- Terraform ---------------------------------------------------------------
+# Provider binaries and module cache downloaded by `terraform init`.
+.terraform/
+# State files can contain secrets. They live only in the S3 backend.
+*.tfstate
+*.tfstate.*
+# Saved plan files can contain secrets too.
+*.tfplan
+tfplan
+# Crash logs and local override files.
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# Shared modules do not pin provider versions for their callers, so their lock
+# files are not committed. Root lock files (bootstrap/, envs/*) ARE committed.
+modules/**/.terraform.lock.hcl
+# Local Terraform CLI configuration.
+.terraformrc
+terraform.rc
+
+# --- Secrets and local settings ----------------------------------------------
+.env
+.env.*
+# Partial backend configuration with real values.
+backend.hcl
+
+# --- Internal working documents ----------------------------------------------
+# The detailed implementation plan contains personal details and agent rules.
+# It stays on this machine and is not published with the public repository.
+docs/plan.md
+# Session handoff notes for AI agents. Also kept on this machine only.
+docs/handoff.md
+
+# --- Build output ------------------------------------------------------------
+build/
+node_modules/
+
+# --- Editors and operating systems -------------------------------------------
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+.DS_Store
