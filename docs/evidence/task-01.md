@@ -62,17 +62,17 @@ All checks passed.
 
 ## Unit prices in ap-southeast-1
 
-Source: AWS Pricing Calculator. Date checked:
+Source: the price data behind the official AWS pricing pages ([VPC](https://aws.amazon.com/vpc/pricing/), [Elastic Load Balancing](https://aws.amazon.com/elasticloadbalancing/pricing/), [EC2 On-Demand](https://aws.amazon.com/ec2/pricing/on-demand/)). Date checked: 2026-12-17.
 
-| Item | Price |
+| Item | Price (USD) |
 |---|---|
-| NAT gateway, per hour | |
-| NAT gateway, per GB processed | |
-| Application Load Balancer, per hour | |
-| Public IPv4 address, per hour | |
-| EC2 t3.micro, Linux on-demand, per hour | |
-| EC2 t3.small, Linux on-demand, per hour | |
+| NAT gateway, per hour | 0.059 |
+| NAT gateway, per GB processed | 0.059 |
+| Application Load Balancer, per hour | 0.0252 |
+| Public IPv4 address, per hour | 0.005 |
+| EC2 t3.micro, Linux on-demand, per hour | 0.0132 |
+| EC2 t3.small, Linux on-demand, per hour | 0.0264 |
 
 ## Repository
 
-URL:
+URL: https://github.com/Chibao78-code/devop2-aws-terraform

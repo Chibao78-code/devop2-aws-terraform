@@ -1,0 +1,39 @@
+variable "region" {
+  type        = string
+  description = "AWS Region of the environment."
+}
+
+variable "environment" {
+  type        = string
+  description = "Environment name. Used in resource names and in the Environment tag."
+
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment must be dev or prod."
+  }
+}
+
+variable "owner" {
+  type        = string
+  description = "Person or team responsible for the resources. Stored in the Owner tag."
+}
+
+variable "repository_url" {
+  type        = string
+  description = "URL of the Git repository that manages the resources. Stored in the Repository tag."
+}
+
+variable "vpc_cidr" {
+  type        = string
+  description = "IPv4 CIDR block of the VPC."
+}
+
+variable "azs" {
+  type        = list(string)
+  description = "Availability Zones to use, in the order of the subnet CIDR lists."
+}
+
+variable "public_subnet_cidrs" {
+  type        = list(string)
+  description = "IPv4 CIDR blocks of the public subnets, one per Availability Zone."
+}

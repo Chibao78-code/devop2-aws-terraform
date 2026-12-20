@@ -1,0 +1,34 @@
+{
+  "protectedPaths": [
+    "C:\\Users\\ab\\.kiro",
+    ".aws\\",
+    "terraform.tfstate"
+  ],
+  "productionKubeContexts": [],
+  "blockedCommands": [
+    {
+      "name": "git push (the user pushes; docs/plan.md section 0, rule 3)",
+      "pattern": "\\bgit\\s+push\\b"
+    },
+    {
+      "name": "AWS CLI call that creates, changes or deletes resources (docs/plan.md section 0, rule 3)",
+      "pattern": "\\baws(\\.exe)?(?:\\s+--?[\\w-]+(?:[=\\s]+(?!-)\\S+)?)*\\s+[a-z0-9-]+\\s+(?-i:(create|put|update|modify|attach|detach|associate|disassociate|start|stop|reboot|request|tag|untag|enable|disable|register|import|restore|replace|reset|authorize|copy|send|publish|invoke|set|add|remove|cancel|accept|reject|apply|batch|upload|change|purchase|release|allocate|assign|unassign|subscribe|unsubscribe|run|execute|deploy|rotate)-[a-z0-9-]+)"
+    },
+    {
+      "name": "AWS CLI call that sends a message or runs code",
+      "pattern": "\\baws(\\.exe)?\\s+(sns\\s+publish|lambda\\s+invoke)\\b"
+    },
+    {
+      "name": "AWS CLI S3 command that writes objects or buckets",
+      "pattern": "\\baws(\\.exe)?\\s+s3\\s+(cp|mv|sync|mb)\\b"
+    },
+    {
+      "name": "changing or printing AWS CLI credentials and settings",
+      "pattern": "\\baws(\\.exe)?\\s+configure\\s+(set|import|export-credentials|get\\s+\\S*(secret|token|access_key))\\b"
+    },
+    {
+      "name": "Terraform state migration (the user runs it; docs/plan.md Task 2)",
+      "pattern": "\\bterraform\\b[^\\r\\n]*\\s--?(migrate-state|force-copy)\\b"
+    }
+  ]
+}

@@ -42,7 +42,7 @@ Tear down in reverse order: `prod`, then `dev`. Keep `bootstrap/`, which costs a
 
 The state bucket cannot hold its own state before it exists, so the first apply of `bootstrap/` uses local state.
 
-1. Sign in (see above). In `bootstrap/terraform.tfvars`, replace `YOUR-GITHUB-USER` with your GitHub username.
+1. Sign in (see above). Check that `repository_url` in `bootstrap/terraform.tfvars` is the URL of this repository.
 2. Set the alert email for this terminal only. It is never written to a file:
 
    ```powershell
