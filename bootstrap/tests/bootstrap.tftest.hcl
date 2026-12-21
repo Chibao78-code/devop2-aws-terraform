@@ -50,17 +50,27 @@ run "creates_state_bucket_and_budget" {
   assert {
     condition = anytrue([
       for n in aws_budgets_budget.monthly.notification :
-      n.notification_type == "ACTUAL" && n.threshold == 80 && n.threshold_type == "PERCENTAGE"
+      n.notification_type == "ACTUAL" &&
+      n.comparison_operator == "GREATER_THAN" &&
+      n.threshold == 80 &&
+      n.threshold_type == "PERCENTAGE" &&
+      length(n.subscriber_email_addresses) == 1 &&
+      contains(n.subscriber_email_addresses, var.budget_email)
     ])
-    error_message = "The budget must notify when actual cost reaches 80 percent."
+    error_message = "The budget must email budget_email, and only that address, when actual cost is greater than 80 percent."
   }
 
   assert {
     condition = anytrue([
       for n in aws_budgets_budget.monthly.notification :
-      n.notification_type == "FORECASTED" && n.threshold == 100 && n.threshold_type == "PERCENTAGE"
+      n.notification_type == "FORECASTED" &&
+      n.comparison_operator == "GREATER_THAN" &&
+      n.threshold == 100 &&
+      n.threshold_type == "PERCENTAGE" &&
+      length(n.subscriber_email_addresses) == 1 &&
+      contains(n.subscriber_email_addresses, var.budget_email)
     ])
-    error_message = "The budget must notify when forecasted cost reaches 100 percent."
+    error_message = "The budget must email budget_email, and only that address, when forecasted cost is greater than 100 percent."
   }
 
   assert {
@@ -74,6 +84,26 @@ run "rejects_non_numeric_budget" {
 
   variables {
     monthly_budget_usd = "twenty"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+run "rejects_zero_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "0"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+run "rejects_negative_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "-5"
   }
 
   expect_failures = [var.monthly_budget_usd]
