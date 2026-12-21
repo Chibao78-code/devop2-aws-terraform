@@ -102,9 +102,12 @@ resource "aws_eip" "nat" {
 # connections (packages, SSM) without having a public address. It sits in the
 # public subnet of its AZ.
 resource "aws_nat_gateway" "this" {
-  for_each = toset(local.nat_azs)
+  # One NAT gateway per Elastic IP, with the same AZ keys. Looping over the
+  # Elastic IPs also lets Checkov link each one to its NAT gateway
+  # (CKV2_AWS_19); a reference written as aws_eip.nat[each.key] does not.
+  for_each = aws_eip.nat
 
-  allocation_id = aws_eip.nat[each.key].allocation_id
+  allocation_id = each.value.allocation_id
   subnet_id     = aws_subnet.public[each.key].id
 
   tags = {
