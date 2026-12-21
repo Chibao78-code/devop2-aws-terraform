@@ -75,8 +75,8 @@ The tests use `mock_provider "aws"` and need no AWS credentials; the mock pins t
 
 - the public network: subnets, route to the internet gateway, the locked default security group;
 - the private subnets: CIDR blocks, AZs, tags, no public IPs, one route table per AZ, no route to the internet gateway;
-- run `single_nat` (the default): one NAT gateway in the public subnet of `ap-southeast-1a`, used by both private route tables;
-- run `nat_per_az` (`single_nat_gateway = false`): one NAT gateway per AZ, and each private route table uses the NAT gateway in its own AZ;
+- run `single_nat` (the default): one public NAT gateway (`connectivity_type = "public"`) in the public subnet of `ap-southeast-1a`, used by both private route tables;
+- run `nat_per_az` (`single_nat_gateway = false`): one public NAT gateway per AZ, and each private route table uses the NAT gateway in its own AZ;
 - the S3 endpoint: type `Gateway`, service `com.amazonaws.ap-southeast-1.s3`, attached to both private route tables and not to the public one;
 - that every list output follows the order of `azs`;
 - that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, and invalid VPC or private subnet CIDR blocks.

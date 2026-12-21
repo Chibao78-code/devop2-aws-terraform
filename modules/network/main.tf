@@ -107,8 +107,11 @@ resource "aws_nat_gateway" "this" {
   # (CKV2_AWS_19); a reference written as aws_eip.nat[each.key] does not.
   for_each = aws_eip.nat
 
-  allocation_id = each.value.allocation_id
-  subnet_id     = aws_subnet.public[each.key].id
+  # "public" is the provider default; it is set here so the intent is visible
+  # and tested. A private NAT gateway has no Elastic IP and no internet access.
+  connectivity_type = "public"
+  allocation_id     = each.value.allocation_id
+  subnet_id         = aws_subnet.public[each.key].id
 
   tags = {
     Name = "${var.name_prefix}-nat-${each.key}"

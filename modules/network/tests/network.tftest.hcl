@@ -198,6 +198,11 @@ run "single_nat" {
   }
 
   assert {
+    condition     = alltrue([for nat in aws_nat_gateway.this : nat.connectivity_type == "public"])
+    error_message = "Every NAT gateway must set connectivity_type = \"public\"; the private subnets reach the internet through it."
+  }
+
+  assert {
     condition = (
       aws_nat_gateway.this["ap-southeast-1a"].tags["Name"] == "devop2-test-nat-ap-southeast-1a" &&
       aws_eip.nat["ap-southeast-1a"].tags["Name"] == "devop2-test-nat-ap-southeast-1a"
@@ -277,6 +282,11 @@ run "nat_per_az" {
       aws_nat_gateway.this[az].allocation_id == aws_eip.nat[az].allocation_id
     ])
     error_message = "Each NAT gateway must be in the public subnet of its own AZ and use the Elastic IP of that AZ."
+  }
+
+  assert {
+    condition     = alltrue([for nat in aws_nat_gateway.this : nat.connectivity_type == "public"])
+    error_message = "Every NAT gateway must set connectivity_type = \"public\"; the private subnets reach the internet through it."
   }
 
   assert {
