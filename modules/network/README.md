@@ -40,7 +40,7 @@ module "network" {
 | `azs` | `list(string)` | | At least two different Availability Zones. The subnet CIDR lists follow this order |
 | `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
 | `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
-| `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway in `azs[0]`, shared by every private subnet. `false`: one NAT gateway per AZ |
+| `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway, shared by every private subnet. The first AZ in `azs` holds the shared NAT gateway, so changing the first AZ replaces the NAT gateway and its Elastic IP, and the public address of outbound traffic changes. `false`: one NAT gateway per AZ; a new order of `azs` replaces nothing |
 
 The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC or an overlapping subnet only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public.
 
@@ -75,12 +75,18 @@ terraform init -backend=false
 terraform test
 ```
 
-The tests use `mock_provider "aws"` and need no AWS credentials; the mock pins the `aws_region` data source to `ap-southeast-1`. They check:
+The tests use `mock_provider "aws"` and need no AWS credentials; the mock pins the `aws_region` data source to `ap-southeast-1`.
+
+`tests/network.tftest.hcl` checks:
 
 - the public network: subnets, route to the internet gateway, the locked default security group;
 - the private subnets: CIDR blocks, AZs, tags, no public IPs, one route table per AZ, no route to the internet gateway;
 - run `single_nat` (the default): one public NAT gateway (`connectivity_type = "public"`) in the public subnet of `ap-southeast-1a`, used by both private route tables;
 - run `nat_per_az` (`single_nat_gateway = false`): one public NAT gateway per AZ, and each private route table uses the NAT gateway in its own AZ;
 - the S3 endpoint: type `Gateway`, service `com.amazonaws.ap-southeast-1.s3`, attached to both private route tables and not to the public one;
-- that every list output follows the order of `azs`;
-- that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, and invalid VPC or private subnet CIDR blocks.
+- that every list output follows the order of `azs`; run `cidr_block_outputs_follow_azs_order` lists the AZs in reverse for the two CIDR block outputs;
+- that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, CIDR blocks that are not IPv4 or have host bits set (for each of the three CIDR inputs), subnet blocks outside `vpc_cidr`, and overlapping subnet blocks, including a partial overlap (`10.10.2.0/23` and `10.10.3.0/24`) and an overlap between two public blocks.
+
+`tests/nat_layout_edge_cases.tftest.hcl` holds the QA edge cases from the Task 4 review (`docs/qa/review-task-04.md`): three AZs with both NAT layouts, AZs listed in another order (with one NAT gateway it moves to the new first AZ; with one per AZ nothing is replaced), a change from one NAT gateway to one per AZ, the endpoint service name in another Region, and an invalid public subnet CIDR block.
+
+The dev root has its own tests in `envs/dev/tests/`: `dev.tftest.hcl` checks the dev inputs and, through `public_subnet_cidr_blocks` and `private_subnet_cidr_blocks`, the CIDR blocks that reach this module; `nat_layout_wiring.tftest.hcl` (QA) checks that the root passes `single_nat_gateway` to this module.
