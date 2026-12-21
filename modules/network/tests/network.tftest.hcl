@@ -401,3 +401,70 @@ run "rejects_invalid_vpc_cidr" {
 
   expect_failures = [var.vpc_cidr]
 }
+
+# Every CIDR input must be an IPv4 block written with its network address. The
+# module used to accept IPv6 blocks and blocks with host bits set, and only the
+# AWS provider stopped them, with an error that pointed to main.tf instead of
+# the input (docs/qa/review-task-04.md, R4-03).
+run "rejects_ipv6_vpc_cidr" {
+  command = plan
+
+  variables {
+    vpc_cidr = "2001:db8::/56"
+  }
+
+  expect_failures = [var.vpc_cidr]
+}
+
+run "rejects_vpc_cidr_with_host_bits" {
+  command = plan
+
+  variables {
+    # Host bits set: the network address of this block is 10.10.0.0/16.
+    vpc_cidr = "10.10.0.5/16"
+  }
+
+  expect_failures = [var.vpc_cidr]
+}
+
+run "rejects_ipv6_public_cidr" {
+  command = plan
+
+  variables {
+    public_subnet_cidrs = ["10.10.0.0/24", "2001:db8:0:1::/64"]
+  }
+
+  expect_failures = [var.public_subnet_cidrs]
+}
+
+run "rejects_public_cidr_with_host_bits" {
+  command = plan
+
+  variables {
+    # Host bits set: the network address of this block is 10.10.1.0/24.
+    public_subnet_cidrs = ["10.10.0.0/24", "10.10.1.5/24"]
+  }
+
+  expect_failures = [var.public_subnet_cidrs]
+}
+
+run "rejects_ipv6_private_cidr" {
+  command = plan
+
+  variables {
+    private_subnet_cidrs = ["10.10.10.0/24", "2001:db8::/64"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_private_cidr_with_host_bits" {
+  command = plan
+
+  variables {
+    # Host bits set: the network address of this block is 10.10.10.0/24.
+    private_subnet_cidrs = ["10.10.10.5/24", "10.10.11.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}

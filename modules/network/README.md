@@ -36,10 +36,10 @@ module "network" {
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `name_prefix` | `string` | | Prefix for the `Name` tag of every resource, for example `devop2-dev` |
-| `vpc_cidr` | `string` | | IPv4 CIDR block of the VPC. Must be a valid CIDR block |
+| `vpc_cidr` | `string` | | IPv4 CIDR block of the VPC, written with its network address: `10.10.0.0/16`, not `10.10.0.5/16`. IPv6 blocks are rejected |
 | `azs` | `list(string)` | | At least two different Availability Zones. The subnet CIDR lists follow this order |
-| `public_subnet_cidrs` | `list(string)` | | One valid IPv4 CIDR block per AZ, in the order of `azs` |
-| `private_subnet_cidrs` | `list(string)` | | One valid IPv4 CIDR block per AZ, in the order of `azs` |
+| `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address |
+| `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address |
 | `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway in `azs[0]`, shared by every private subnet. `false`: one NAT gateway per AZ |
 
 ## Outputs

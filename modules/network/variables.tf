@@ -8,8 +8,11 @@ variable "vpc_cidr" {
   description = "IPv4 CIDR block of the VPC, for example 10.10.0.0/16."
 
   validation {
-    condition     = can(cidrhost(var.vpc_cidr, 0))
-    error_message = "vpc_cidr must be a valid IPv4 CIDR block, for example 10.10.0.0/16."
+    # cidrnetmask accepts IPv4 blocks only. cidrsubnet(x, 0, 0) returns the
+    # block written with its network address, so it equals the input only when
+    # no host bits are set: 10.10.0.5/16 comes back as 10.10.0.0/16.
+    condition     = can(cidrnetmask(var.vpc_cidr)) && try(cidrsubnet(var.vpc_cidr, 0, 0) == var.vpc_cidr, false)
+    error_message = "vpc_cidr must be a valid IPv4 CIDR block written with its network address, for example 10.10.0.0/16. IPv6 blocks and blocks with host bits set, such as 10.10.0.5/16, are rejected."
   }
 }
 
@@ -38,8 +41,12 @@ variable "public_subnet_cidrs" {
   }
 
   validation {
-    condition     = alltrue([for cidr in var.public_subnet_cidrs : can(cidrhost(cidr, 0))])
-    error_message = "Every entry in public_subnet_cidrs must be a valid IPv4 CIDR block."
+    # The same IPv4 and network address rule as vpc_cidr.
+    condition = alltrue([
+      for cidr in var.public_subnet_cidrs :
+      can(cidrnetmask(cidr)) && try(cidrsubnet(cidr, 0, 0) == cidr, false)
+    ])
+    error_message = "Every entry in public_subnet_cidrs must be a valid IPv4 CIDR block written with its network address, for example 10.10.0.0/24. IPv6 blocks and blocks with host bits set, such as 10.10.0.5/24, are rejected."
   }
 }
 
@@ -53,8 +60,12 @@ variable "private_subnet_cidrs" {
   }
 
   validation {
-    condition     = alltrue([for cidr in var.private_subnet_cidrs : can(cidrhost(cidr, 0))])
-    error_message = "Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block."
+    # The same IPv4 and network address rule as vpc_cidr.
+    condition = alltrue([
+      for cidr in var.private_subnet_cidrs :
+      can(cidrnetmask(cidr)) && try(cidrsubnet(cidr, 0, 0) == cidr, false)
+    ])
+    error_message = "Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block written with its network address, for example 10.10.10.0/24. IPv6 blocks and blocks with host bits set, such as 10.10.10.5/24, are rejected."
   }
 }
 
