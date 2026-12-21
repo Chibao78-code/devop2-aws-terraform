@@ -1,12 +1,21 @@
 # Runs without AWS credentials: the AWS provider is mocked.
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # The S3 endpoint builds its service name from the Region of the provider.
+  # A mocked data source returns a random string, so pin the Region here.
+  mock_data "aws_region" {
+    defaults = {
+      region = "ap-southeast-1"
+    }
+  }
+}
 
 variables {
-  name_prefix         = "devop2-test"
-  vpc_cidr            = "10.10.0.0/16"
-  azs                 = ["ap-southeast-1a", "ap-southeast-1b"]
-  public_subnet_cidrs = ["10.10.0.0/24", "10.10.1.0/24"]
+  name_prefix          = "devop2-test"
+  vpc_cidr             = "10.10.0.0/16"
+  azs                  = ["ap-southeast-1a", "ap-southeast-1b"]
+  public_subnet_cidrs  = ["10.10.0.0/24", "10.10.1.0/24"]
+  private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0/24"]
 }
 
 run "public_network" {
@@ -86,12 +95,216 @@ run "public_network" {
   }
 }
 
+run "private_subnets" {
+  command = apply
+
+  assert {
+    condition     = length(aws_subnet.private) == 2
+    error_message = "There must be one private subnet per Availability Zone."
+  }
+
+  assert {
+    condition = (
+      aws_subnet.private["ap-southeast-1a"].cidr_block == "10.10.10.0/24" &&
+      aws_subnet.private["ap-southeast-1b"].cidr_block == "10.10.11.0/24"
+    )
+    error_message = "Each private subnet must get the CIDR block at the same position as its AZ."
+  }
+
+  assert {
+    condition = alltrue([
+      for az, subnet in aws_subnet.private :
+      subnet.availability_zone == az && subnet.vpc_id == aws_vpc.this.id
+    ])
+    error_message = "Each private subnet must be in the VPC and in the Availability Zone of its key."
+  }
+
+  assert {
+    condition     = alltrue([for subnet in aws_subnet.private : subnet.map_public_ip_on_launch == false])
+    error_message = "Private subnets must never assign public IPs; the app servers stay unreachable from the internet."
+  }
+
+  assert {
+    condition     = alltrue([for subnet in aws_subnet.private : subnet.tags["Tier"] == "private"])
+    error_message = "Private subnets must carry the tag Tier = private."
+  }
+
+  assert {
+    condition = (
+      aws_subnet.private["ap-southeast-1a"].tags["Name"] == "devop2-test-private-ap-southeast-1a" &&
+      aws_subnet.private["ap-southeast-1b"].tags["Name"] == "devop2-test-private-ap-southeast-1b"
+    )
+    error_message = "Private subnets must be named <name_prefix>-private-<az>."
+  }
+
+  assert {
+    condition = length(aws_route_table.private) == 2 && alltrue([
+      for az, route_table in aws_route_table.private :
+      route_table.vpc_id == aws_vpc.this.id && route_table.tags["Name"] == "devop2-test-private-${az}"
+    ])
+    error_message = "There must be one private route table per Availability Zone, in the VPC, named <name_prefix>-private-<az>."
+  }
+
+  assert {
+    condition = length(aws_route_table_association.private) == 2 && alltrue([
+      for az, association in aws_route_table_association.private :
+      association.subnet_id == aws_subnet.private[az].id && association.route_table_id == aws_route_table.private[az].id
+    ])
+    error_message = "Each private subnet must be associated with the private route table of its own AZ."
+  }
+
+  assert {
+    condition     = alltrue([for route in aws_route.private : route.gateway_id == null])
+    error_message = "Private route tables must not route to the internet gateway."
+  }
+
+  assert {
+    condition = output.private_subnet_ids == [
+      aws_subnet.private["ap-southeast-1a"].id,
+      aws_subnet.private["ap-southeast-1b"].id,
+    ]
+    error_message = "private_subnet_ids must follow the order of azs."
+  }
+
+  assert {
+    condition = output.private_route_table_ids == [
+      aws_route_table.private["ap-southeast-1a"].id,
+      aws_route_table.private["ap-southeast-1b"].id,
+    ]
+    error_message = "private_route_table_ids must follow the order of azs."
+  }
+}
+
+# single_nat_gateway is not set, so this run also checks the default (true).
+run "single_nat" {
+  command = apply
+
+  assert {
+    condition     = length(aws_nat_gateway.this) == 1 && length(aws_eip.nat) == 1
+    error_message = "By default (single_nat_gateway = true) there must be exactly one NAT gateway and one Elastic IP."
+  }
+
+  assert {
+    condition     = aws_nat_gateway.this["ap-southeast-1a"].subnet_id == aws_subnet.public["ap-southeast-1a"].id
+    error_message = "The single NAT gateway must be in the public subnet of the first AZ (ap-southeast-1a)."
+  }
+
+  assert {
+    condition = (
+      aws_nat_gateway.this["ap-southeast-1a"].allocation_id == aws_eip.nat["ap-southeast-1a"].allocation_id &&
+      aws_eip.nat["ap-southeast-1a"].domain == "vpc"
+    )
+    error_message = "The NAT gateway must use the Elastic IP of its AZ, allocated for use in a VPC."
+  }
+
+  assert {
+    condition = (
+      aws_nat_gateway.this["ap-southeast-1a"].tags["Name"] == "devop2-test-nat-ap-southeast-1a" &&
+      aws_eip.nat["ap-southeast-1a"].tags["Name"] == "devop2-test-nat-ap-southeast-1a"
+    )
+    error_message = "The NAT gateway and its Elastic IP must be named <name_prefix>-nat-<az>."
+  }
+
+  assert {
+    condition = length(aws_route.private) == 2 && alltrue([
+      for az, route in aws_route.private :
+      route.route_table_id == aws_route_table.private[az].id &&
+      route.destination_cidr_block == "0.0.0.0/0" &&
+      route.nat_gateway_id == aws_nat_gateway.this["ap-southeast-1a"].id
+    ])
+    error_message = "Both private route tables must send 0.0.0.0/0 to the single NAT gateway."
+  }
+
+  assert {
+    condition     = output.nat_gateway_ids == [aws_nat_gateway.this["ap-southeast-1a"].id]
+    error_message = "nat_gateway_ids must contain only the single NAT gateway."
+  }
+}
+
+run "s3_endpoint" {
+  command = apply
+
+  assert {
+    condition     = aws_vpc_endpoint.s3.vpc_endpoint_type == "Gateway" && aws_vpc_endpoint.s3.vpc_id == aws_vpc.this.id
+    error_message = "The S3 endpoint must be a Gateway endpoint in the VPC."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.s3.service_name == "com.amazonaws.ap-southeast-1.s3"
+    error_message = "The S3 endpoint must use the S3 service in the Region of the provider."
+  }
+
+  assert {
+    condition = aws_vpc_endpoint.s3.route_table_ids == toset([
+      aws_route_table.private["ap-southeast-1a"].id,
+      aws_route_table.private["ap-southeast-1b"].id,
+    ])
+    error_message = "The S3 endpoint must be attached to both private route tables and to no other route table."
+  }
+
+  assert {
+    condition     = !contains(aws_vpc_endpoint.s3.route_table_ids, aws_route_table.public.id)
+    error_message = "The S3 endpoint must not be attached to the public route table."
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.s3.tags["Name"] == "devop2-test-s3"
+    error_message = "The S3 endpoint must be named <name_prefix>-s3."
+  }
+
+  assert {
+    condition     = output.s3_endpoint_id == aws_vpc_endpoint.s3.id
+    error_message = "s3_endpoint_id must be the ID of the S3 endpoint."
+  }
+}
+
+run "nat_per_az" {
+  command = apply
+
+  variables {
+    single_nat_gateway = false
+  }
+
+  assert {
+    condition     = length(aws_nat_gateway.this) == 2 && length(aws_eip.nat) == 2
+    error_message = "With single_nat_gateway = false there must be one NAT gateway and one Elastic IP per AZ."
+  }
+
+  assert {
+    condition = alltrue([
+      for az in ["ap-southeast-1a", "ap-southeast-1b"] :
+      aws_nat_gateway.this[az].subnet_id == aws_subnet.public[az].id &&
+      aws_nat_gateway.this[az].allocation_id == aws_eip.nat[az].allocation_id
+    ])
+    error_message = "Each NAT gateway must be in the public subnet of its own AZ and use the Elastic IP of that AZ."
+  }
+
+  assert {
+    condition = alltrue([
+      for az in ["ap-southeast-1a", "ap-southeast-1b"] :
+      aws_route.private[az].route_table_id == aws_route_table.private[az].id &&
+      aws_route.private[az].destination_cidr_block == "0.0.0.0/0" &&
+      aws_route.private[az].nat_gateway_id == aws_nat_gateway.this[az].id
+    ])
+    error_message = "Each private route table must send 0.0.0.0/0 to the NAT gateway in its own AZ."
+  }
+
+  assert {
+    condition = output.nat_gateway_ids == [
+      aws_nat_gateway.this["ap-southeast-1a"].id,
+      aws_nat_gateway.this["ap-southeast-1b"].id,
+    ]
+    error_message = "nat_gateway_ids must follow the order of azs."
+  }
+}
+
 run "rejects_single_az" {
   command = plan
 
   variables {
-    azs                 = ["ap-southeast-1a"]
-    public_subnet_cidrs = ["10.10.0.0/24"]
+    azs                  = ["ap-southeast-1a"]
+    public_subnet_cidrs  = ["10.10.0.0/24"]
+    private_subnet_cidrs = ["10.10.10.0/24"]
   }
 
   expect_failures = [var.azs]
@@ -115,6 +328,27 @@ run "rejects_public_cidr_count_mismatch" {
   }
 
   expect_failures = [var.public_subnet_cidrs]
+}
+
+run "rejects_private_cidr_count_mismatch" {
+  command = plan
+
+  variables {
+    private_subnet_cidrs = ["10.10.10.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_invalid_private_cidr" {
+  command = plan
+
+  variables {
+    # The prefix length is missing.
+    private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
 }
 
 run "rejects_invalid_vpc_cidr" {

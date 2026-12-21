@@ -1,6 +1,6 @@
 # network
 
-A VPC across two or more Availability Zones, with one public subnet per AZ that reaches the internet through an internet gateway.
+A VPC across two or more Availability Zones, with one public and one private subnet per AZ. Public subnets reach the internet through an internet gateway. Private subnets reach the internet through NAT gateways, and reach S3 through a gateway endpoint.
 
 | Resource | Setting | Why |
 |---|---|---|
@@ -8,7 +8,13 @@ A VPC across two or more Availability Zones, with one public subnet per AZ that 
 | Internet gateway | Attached to the VPC | Gives the public subnets a route to and from the internet. AWS does not charge for the gateway itself |
 | Public subnets | One per AZ, keyed by the AZ name; `map_public_ip_on_launch = false`; tag `Tier = public` | Adding or removing an AZ never renumbers the other subnets. Only resources that request a public address get one |
 | Public route table | `0.0.0.0/0` to the internet gateway, associated with every public subnet | This route is what makes a subnet public |
+| Private subnets | One per AZ, keyed by the AZ name; `map_public_ip_on_launch = false`; tag `Tier = private` | The app servers run here. Nothing on the internet can open a connection to them |
+| Elastic IPs and NAT gateways | One zonal public NAT gateway with its own Elastic IP, in the public subnet of `azs[0]` (`single_nat_gateway = true`), or one per AZ (`false`) | Private subnets can open outbound connections (packages, SSM) without public addresses. The layout trades cost against availability; see [ADR 0003](../../docs/adr/0003-nat-gateway-layout.md) |
+| Private route tables | One per AZ, `0.0.0.0/0` to a NAT gateway, associated with the private subnet of that AZ | With one NAT gateway per AZ, each AZ uses the NAT gateway in the same AZ, so one AZ failure does not cut off the others |
+| S3 gateway endpoint | Type `Gateway`, service `com.amazonaws.<region>.s3`, attached to every private route table | S3 traffic (release downloads) skips the NAT gateway. A gateway endpoint has no charge; the NAT gateway charges per GB |
 | Default security group | Managed by Terraform with no rules | Nothing can use the default group by accident |
+
+The Region in the endpoint service name comes from the `aws_region` data source, so it always matches the provider configuration.
 
 ## Usage
 
@@ -16,10 +22,12 @@ A VPC across two or more Availability Zones, with one public subnet per AZ that 
 module "network" {
   source = "../../modules/network"
 
-  name_prefix         = "devop2-dev"
-  vpc_cidr            = "10.10.0.0/16"
-  azs                 = ["ap-southeast-1a", "ap-southeast-1b"]
-  public_subnet_cidrs = ["10.10.0.0/24", "10.10.1.0/24"]
+  name_prefix          = "devop2-dev"
+  vpc_cidr             = "10.10.0.0/16"
+  azs                  = ["ap-southeast-1a", "ap-southeast-1b"]
+  public_subnet_cidrs  = ["10.10.0.0/24", "10.10.1.0/24"]
+  private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0/24"]
+  single_nat_gateway   = true # prod: false, one NAT gateway per AZ
 }
 ```
 
@@ -31,6 +39,8 @@ module "network" {
 | `vpc_cidr` | `string` | | IPv4 CIDR block of the VPC. Must be a valid CIDR block |
 | `azs` | `list(string)` | | At least two different Availability Zones. The subnet CIDR lists follow this order |
 | `public_subnet_cidrs` | `list(string)` | | One valid IPv4 CIDR block per AZ, in the order of `azs` |
+| `private_subnet_cidrs` | `list(string)` | | One valid IPv4 CIDR block per AZ, in the order of `azs` |
+| `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway in `azs[0]`, shared by every private subnet. `false`: one NAT gateway per AZ |
 
 ## Outputs
 
@@ -39,6 +49,14 @@ module "network" {
 | `vpc_id` | ID of the VPC |
 | `vpc_cidr` | IPv4 CIDR block of the VPC |
 | `public_subnet_ids` | IDs of the public subnets, in the order of `azs` |
+| `private_subnet_ids` | IDs of the private subnets, in the order of `azs` |
+| `private_route_table_ids` | IDs of the private route tables, one per AZ, in the order of `azs` |
+| `nat_gateway_ids` | IDs of the NAT gateways: one (in `azs[0]`) when `single_nat_gateway` is `true`, otherwise one per AZ in the order of `azs` |
+| `s3_endpoint_id` | ID of the S3 gateway endpoint |
+
+## Cost
+
+The NAT gateways and their Elastic IPs are billed per hour while they exist, even without traffic, and the NAT gateways also charge per GB processed. Prices are in [`docs/cost-estimate.md`](../../docs/cost-estimate.md). Tear down every environment that uses this module at the end of a working session.
 
 ## Accepted Checkov exceptions
 
@@ -53,4 +71,12 @@ terraform init -backend=false
 terraform test
 ```
 
-The tests use `mock_provider "aws"` and need no AWS credentials. Besides the resource settings, they check that the validations reject a single AZ, duplicate AZs, a CIDR list that does not match the AZ list, and an invalid VPC CIDR.
+The tests use `mock_provider "aws"` and need no AWS credentials; the mock pins the `aws_region` data source to `ap-southeast-1`. They check:
+
+- the public network: subnets, route to the internet gateway, the locked default security group;
+- the private subnets: CIDR blocks, AZs, tags, no public IPs, one route table per AZ, no route to the internet gateway;
+- run `single_nat` (the default): one NAT gateway in the public subnet of `ap-southeast-1a`, used by both private route tables;
+- run `nat_per_az` (`single_nat_gateway = false`): one NAT gateway per AZ, and each private route table uses the NAT gateway in its own AZ;
+- the S3 endpoint: type `Gateway`, service `com.amazonaws.ap-southeast-1.s3`, attached to both private route tables and not to the public one;
+- that every list output follows the order of `azs`;
+- that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, and invalid VPC or private subnet CIDR blocks.

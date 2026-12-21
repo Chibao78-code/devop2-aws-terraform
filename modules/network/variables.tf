@@ -42,3 +42,24 @@ variable "public_subnet_cidrs" {
     error_message = "Every entry in public_subnet_cidrs must be a valid IPv4 CIDR block."
   }
 }
+
+variable "private_subnet_cidrs" {
+  type        = list(string)
+  description = "One IPv4 CIDR block per Availability Zone for the private subnets, in the order of azs."
+
+  validation {
+    condition     = length(var.private_subnet_cidrs) == length(var.azs)
+    error_message = "private_subnet_cidrs must have exactly one CIDR block per Availability Zone in azs."
+  }
+
+  validation {
+    condition     = alltrue([for cidr in var.private_subnet_cidrs : can(cidrhost(cidr, 0))])
+    error_message = "Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "single_nat_gateway" {
+  type        = bool
+  description = "true: one NAT gateway in the first AZ of azs, shared by every private subnet (lower cost; outbound access fails with that AZ). false: one NAT gateway per AZ (high availability)."
+  default     = true
+}
