@@ -158,7 +158,7 @@ Khi cần người dùng quyết định, đưa 2–4 lựa chọn, nêu lựa c
 File này chỉ là hướng dẫn, agent vẫn có thể làm sai. Các lớp chặn thật nằm ngoài agent:
 
 - **Kiro:** hook `.kiro/hooks/block-dangerous-shell.json` chạy `.kiro/hooks/guard-shell.ps1` trước mỗi lệnh shell. Luật riêng của dự án nằm trong `.kiro/hooks/guard-config.json`: chặn `git push`, lệnh AWS CLI có ghi, `terraform init -migrate-state`, và các đường dẫn ở mục 1. Bị chặn thì không tìm cách lách (đổi cách viết, tách lệnh, dùng alias, viết script khác). Đưa lệnh cho người dùng và giải thích vì sao cần.
-- **Lưu ý khi dùng hook:** hook dò chữ trong toàn bộ lời gọi công cụ, kể cả phần mô tả lệnh. Lệnh có chữ `terraform` mà phần mô tả có chữ như `apply` hay `destroy` cũng bị chặn, nên viết mô tả tránh các chữ đó.
+- **Lưu ý khi dùng hook:** hook dò chữ trong toàn bộ lời gọi công cụ, kể cả phần mô tả lệnh. Lệnh có chữ `terraform` mà phần mô tả có chữ như `apply` hay `destroy` cũng bị chặn, nên viết mô tả tránh các chữ đó. Đường dẫn repo (`devop2-aws-terraform`) có sẵn chữ `terraform` và nằm trong mọi lời gọi shell, nên các chữ apply, destroy, import, taint, untaint và force-unlock không được xuất hiện ở bất kỳ đâu trong lệnh, kể cả commit message.
 - **Quyền của Kiro:** `~/.kiro/settings/permissions.yaml` (người dùng tự quản lý; mẫu ở `agent-kit/kiro/permissions.yaml`).
 - **Agent của team:** `ba`, `dev`, `tester` trong `.kiro/agents/` có luật quyền riêng: chỉ ghi được vào thư mục của vai mình, chỉ chạy được danh sách lệnh kiểm tra, không đọc được file state. Quy tắc làm việc ở `docs/team.md`.
 - **Repo:** ruleset cho `main` (người dùng tạo ở Task 2): bắt buộc PR, bắt buộc check `checks` pass, cấm force push và xóa branch.
