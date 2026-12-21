@@ -116,6 +116,28 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 
 `bootstrap/tests/bootstrap.tftest.hcl`: `command = apply` để random sinh hậu tố thật; `expect_failures = [var.monthly_budget_usd]` kiểm tra validation thật sự chặn giá trị `"twenty"`.
 
+### Bổ sung test sau QA review
+
+QA review (`docs/qa/review-task-02.md`, R2-06 và R2-07) chỉ ra vài quy tắc chưa có test. Test đã bổ sung:
+
+- `modules/secure-bucket/tests/secure_bucket.tftest.hcl`: mỗi quy tắc đặt tên còn thiếu có một run riêng, gồm tên 64 ký tự, tên kết thúc bằng gạch ngang, tiền tố `sthree-` và `amzn-s3-demo-`, các hậu tố `--ol-s3`, `--x-s3`, `--table-s3` và `-an`. Hai run `accepts_name_with_3_characters` và `accepts_name_with_63_characters` kiểm chiều ngược lại: tên hợp lệ dài đúng 3 và đúng 63 ký tự phải được chấp nhận. Hai run này còn assert `length(var.name)`, để chắc chuỗi trong test dài đúng như tên run nói.
+- `bootstrap/tests/bootstrap.tftest.hcl`: hai assert về notification kiểm thêm `comparison_operator == "GREATER_THAN"` và danh sách người nhận có đúng 1 địa chỉ là `var.budget_email`. Hai run mới chứng minh validation từ chối `"0"` và `"-5"`.
+
+**Vì sao test cả đầu vào sai.** Validation cũng là code. Một regex sửa nhầm vẫn chạy bình thường, và không ai biết nó đã ngừng chặn tên sai. Run có `expect_failures` chứng minh validation chặn đúng thứ cần chặn, ngay lúc plan, trước khi gọi AWS. Giá trị ở biên (3, 63 và 64 ký tự) là chỗ hay sai lệch một đơn vị, nên mỗi biên có test riêng. Test cho tên hợp lệ ở biên cũng cần, vì validation quá chặt sẽ từ chối tên đúng.
+
+**Biến sensitive trong assert.** `budget_email` là biến sensitive, nên Terraform đánh dấu sensitive cho cả tập `notification` của budget. Assert so sánh thẳng với `var.budget_email` vẫn chạy, không cần `nonsensitive()`. Khi assert fail, Terraform chỉ in `(sensitive value)` thay cho giá trị, nên `error_message` phải tự nói rõ điều gì sai.
+
+**Thử phá.** Tạm sửa code, chạy `terraform test`, rồi trả lại như cũ:
+
+| Sửa tạm | Kết quả |
+|---|---|
+| `bootstrap/main.tf`: notification ACTUAL dùng `LESS_THAN` thay cho `GREATER_THAN` | Assert về notification ACTUAL fail: `3 passed, 1 failed` |
+| `bootstrap/main.tf`: notification ACTUAL gửi tới `other@example.com` | Cùng assert đó fail |
+| `modules/secure-bucket/variables.tf`: bỏ `-an` khỏi regex hậu tố | Run `rejects_reserved_suffix_an` fail với lỗi `Missing expected failure` |
+| `modules/secure-bucket/variables.tf`: cho phép tên 64 ký tự (`{1,61}` thành `{1,62}`) | Run `rejects_name_that_is_too_long` fail với lỗi `Missing expected failure` |
+
+Ở lần thử cuối, AWS provider cũng báo `expected length of bucket to be in the range (0 - 63)`: mock provider chỉ thay phần gọi API, phần kiểm tra cấu hình của provider vẫn chạy. Run vẫn fail, vì `expect_failures = [var.name]` đòi lỗi phải đến từ validation của `var.name`. Ở hai lần thử với `variables.tf`, các run đứng sau run lỗi hiện `skip`: Terraform không chạy tiếp các run còn lại trong file sau lỗi đó.
+
 ## Câu hỏi phỏng vấn
 
 1. **State chứa gì, vì sao phải mã hóa?**
