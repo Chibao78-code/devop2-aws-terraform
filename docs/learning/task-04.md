@@ -161,15 +161,42 @@ Mở PR vào `main`, mô tả có `Closes #<số issue của Task 4>`. Job `chec
 
 **`mock_data` trong test.** Mock provider tự sinh giá trị ngẫu nhiên cho thuộc tính do AWS trả về, nên region giả lập sẽ là một chuỗi 8 ký tự bất kỳ. Khối `mock_data "aws_region"` trong `mock_provider` ép region thành `ap-southeast-1`, nhờ đó test kiểm được `service_name` ([tài liệu Terraform](https://developer.hashicorp.com/terraform/language/tests/mocking)).
 
-**Checkov `CKV2_AWS_19`.** Check này đòi mọi Elastic IP cấp cho VPC phải gắn vào EC2 instance, hoặc vào NAT gateway, hoặc vào một vài loại resource khác. Elastic IP của module có gắn vào NAT gateway qua `allocation_id`, nhưng Checkov 3.4.15 vẫn báo fail. Agent đã thử: khi bỏ `for_each` khỏi `aws_eip` thì check pass, nên lỗi nằm ở cách Checkov dựng đồ thị cho resource dùng `for_each`. Vì lý do này không thuộc các trường hợp được tự skip (`docs/plan.md` mục 5.8, quyết định 16), agent chưa skip và đã báo tech lead. Trong lúc chờ quyết định, bước `checkov` của `scripts/check.ps1` còn fail.
+**Checkov `CKV2_AWS_19` và cách sửa không cần skip.**
+
+- *Check đòi gì.* Elastic IP cấp cho VPC (`domain = "vpc"`) phải nối với một resource dùng nó: `aws_instance`, `aws_nat_gateway`, `aws_transfer_server`, hoặc một `aws_eip_association` có `instance_id` ([định nghĩa check ở Checkov 3.4.15](https://raw.githubusercontent.com/bridgecrewio/checkov/3.4.15/checkov/terraform/checks/graph_checks/aws/EIPAllocatedToVPCAttachedEC2.yaml)). Elastic IP không gắn vào gì vẫn bị tính tiền (mục **Elastic IP** ở trên), nên check này bắt được địa chỉ bị bỏ quên.
+- *Checkov kiểm bằng cách nào.* Checkov không chạy Terraform. Nó đọc file `.tf` và dựng một đồ thị: mỗi resource là một đỉnh, mỗi tham chiếu từ resource này tới resource khác là một cạnh. Điều kiện kiểu `connection` trong check chỉ đạt khi `aws_eip` có liên kết như vậy tới một trong các loại resource được nêu, ở đây là `aws_nat_gateway` ([tài liệu Checkov](https://www.checkov.io/3.Custom%20Policies/YAML%20Custom%20Policies.html), mục Connection State Block).
+- *Vì sao cách viết cũ làm Checkov không thấy liên kết.* Code cũ của NAT là `for_each = toset(local.nat_azs)` và `allocation_id = aws_eip.nat[each.key].allocation_id`. Terraform hiểu đúng, nhưng Checkov 3.4.15 báo fail. Với `for_each`, Checkov tạo một đỉnh cho mỗi khóa và phải tự tính khóa từ biến. Tên đỉnh trong kết quả cho thấy khóa không được tính trọn:
+
+  | Lệnh, chạy với code cũ | Kết quả |
+  |---|---|
+  | `checkov -d modules/network --check CKV2_AWS_19` | `FAILED for resource: aws_eip.nat["${[][0]}"]` |
+  | `checkov -d envs/dev --check CKV2_AWS_19` | `FAILED for resource: module.network.aws_eip.nat["${ap-southeast-1a}"]` |
+
+  Khi quét riêng module, `var.azs` không có default và không có `terraform.tfvars`, nên Checkov không có giá trị cho nó và khóa thành `${[][0]}`. Khi quét `envs/dev`, Checkov lấy được `ap-southeast-1a` từ `terraform.tfvars`, nhưng khóa vẫn còn vỏ `${...}`. Checkov không nối được tham chiếu `aws_eip.nat[each.key]` của NAT với đỉnh như vậy, nên không có cạnh. Vòng trước agent cũng thấy bỏ `for_each` khỏi `aws_eip` thì check pass, tức là khi không có khóa nào phải tính. Đây là cách giải thích khớp nhất với kết quả chạy thử; agent chưa đọc mã nguồn Checkov để xác nhận. Một báo lỗi tương tự với Checkov 2.0 (check kiểu `connection`, tham chiếu `["${each.key}"]` trong vòng `for_each`) có ở [Checkov issue #2591](https://github.com/bridgecrewio/checkov/issues/2591).
+- *Cách sửa.* NAT lặp thẳng trên map Elastic IP:
+
+  ```hcl
+  resource "aws_nat_gateway" "this" {
+    for_each = aws_eip.nat
+
+    connectivity_type = "public"
+    allocation_id     = each.value.allocation_id
+    subnet_id         = aws_subnet.public[each.key].id
+    # tags và depends_on như cũ
+  }
+  ```
+
+  Khi được tham chiếu ở chỗ khác, resource có `for_each` là một map object theo khóa của nó, nên dùng được làm `for_each` cho resource khác khi hai bên có quan hệ một-một. Tài liệu Terraform gọi đây là "chain for_each between resources" ([tài liệu Terraform](https://developer.hashicorp.com/terraform/language/meta-arguments/for_each)). Mỗi NAT có cùng khóa (tên AZ) với Elastic IP của nó, và `each.value` là cả object Elastic IP của AZ đó. Tham chiếu `aws_eip.nat` trỏ tới cả resource, không có khóa nào cần tính, nên Checkov tạo được cạnh. Agent thử thêm: giữ `for_each = aws_eip.nat` nhưng viết `allocation_id = aws_eip.nat[each.key].allocation_id` thì check vẫn pass, tức là cạnh đến từ dòng `for_each`. Code cuối dùng `each.value`, giống `aws_route_table_association.public` (`for_each = aws_subnet.public`, rồi `each.value.id`).
+- *Hành vi Terraform không đổi.* Khóa vẫn là tên AZ, nên địa chỉ vẫn là `aws_nat_gateway.this["ap-southeast-1a"]`; 11 run của module và run `dev_network` vẫn pass. Với code mới, `checkov -d modules/network --check CKV2_AWS_19` và `checkov -d envs/dev --check CKV2_AWS_19` đều ra `Passed checks: 1, Failed checks: 0`.
+- *Bài học.* Công cụ quét báo nhầm (false positive) thì chưa skip vội. Trước hết thử viết code rõ hơn cho công cụ hiểu, rồi kiểm hai việc: công cụ hết báo, và hành vi Terraform không đổi (test vẫn pass, địa chỉ resource giữ nguyên). Chỉ skip khi không viết lại được, kèm lý do trong resource, một dòng trong ADR 0007 và người duyệt đồng ý. Skip tắt check đó cho resource cho tới khi có người gỡ dòng skip. Theo định nghĩa của check, nếu sau này ai xóa NAT gateway khỏi code mà để sót Elastic IP, check đang chạy sẽ báo ngay; check đã skip thì im lặng.
 
 ## Giải thích code
 
 `modules/network/main.tf`:
 
 - `local.private_subnets = zipmap(var.azs, var.private_subnet_cidrs)` ghép AZ với CIDR private, giống public subnet ở Task 3.
-- `local.nat_azs = var.single_nat_gateway ? [var.azs[0]] : var.azs` là danh sách AZ có NAT: chỉ AZ đầu khi dùng chung 1 NAT, mọi AZ khi mỗi AZ 1 NAT. `aws_eip.nat` và `aws_nat_gateway.this` dùng `for_each = toset(local.nat_azs)`, nên khóa luôn là tên AZ.
-- `aws_nat_gateway.this` lấy `allocation_id` từ Elastic IP cùng AZ và `subnet_id` từ public subnet cùng AZ.
+- `local.nat_azs = var.single_nat_gateway ? [var.azs[0]] : var.azs` là danh sách AZ có NAT: chỉ AZ đầu khi dùng chung 1 NAT, mọi AZ khi mỗi AZ 1 NAT. `aws_eip.nat` dùng `for_each = toset(local.nat_azs)`, nên khóa là tên AZ. `aws_nat_gateway.this` dùng `for_each = aws_eip.nat`, tức là lặp trên chính các Elastic IP: mỗi NAT có cùng khóa (tên AZ) với Elastic IP của nó, và số NAT luôn bằng số Elastic IP.
+- `aws_nat_gateway.this` lấy `allocation_id` từ `each.value` (Elastic IP cùng khóa AZ) và `subnet_id` từ public subnet cùng AZ. Nó đặt rõ `connectivity_type = "public"`. Đây là giá trị mặc định của provider; ghi ra để người đọc thấy ý định và để test kiểm được. NAT kiểu private không gắn được Elastic IP, và traffic nó gửi tới Internet Gateway bị bỏ ([tài liệu AWS](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)). Provider 6.75.0 chỉ nhận `private` hoặc `public`: agent thử ghi `"Public"` thì `terraform validate` báo `expected connectivity_type to be one of ["private" "public"], got Public`.
 - `aws_route_table.private` dùng `for_each = toset(var.azs)`: mỗi AZ 1 bảng. `aws_route.private` dùng `for_each = aws_route_table.private` và chọn NAT bằng `aws_nat_gateway.this[var.single_nat_gateway ? var.azs[0] : each.key]`: dùng chung thì luôn là NAT của AZ đầu, không thì là NAT cùng AZ.
 - `aws_route_table_association.private` dùng `for_each = aws_subnet.private`, gắn subnet với route table cùng khóa AZ.
 - `aws_vpc_endpoint.s3` có `route_table_ids = [for az in var.azs : aws_route_table.private[az].id]`: chỉ các route table private, không gắn route table public.
@@ -180,7 +207,7 @@ Mở PR vào `main`, mô tả có `Closes #<số issue của Task 4>`. Job `chec
 
 `envs/dev`: hai biến mới không có default; giá trị nằm trong `terraform.tfvars`. Prod ở Task 11 chỉ cần `terraform.tfvars` khác (`single_nat_gateway = false`, CIDR `10.20.x.x`), các file `.tf` giữ nguyên.
 
-`modules/network/tests/network.tftest.hcl`: các run cấu hình đúng dùng `command = apply` để mock provider sinh ID, nhờ đó test so được "route trỏ tới đúng NAT" hay "endpoint gắn đúng route table". Run `single_nat` không đặt `single_nat_gateway`, nên nó kiểm luôn giá trị mặc định. Run `nat_per_az` đặt `false`. Agent đã thử phá 3 chỗ và thấy test bắt được: route luôn trỏ NAT của `azs[0]` (run `nat_per_az` fail), endpoint chỉ gắn 1 route table (run `s3_endpoint` fail), private subnet tự cấp IP public (run `private_subnets` fail).
+`modules/network/tests/network.tftest.hcl`: các run cấu hình đúng dùng `command = apply` để mock provider sinh ID, nhờ đó test so được "route trỏ tới đúng NAT" hay "endpoint gắn đúng route table". Run `single_nat` không đặt `single_nat_gateway`, nên nó kiểm luôn giá trị mặc định. Run `nat_per_az` đặt `false`. Cả hai run kiểm mọi NAT có `connectivity_type == "public"`. Assert này được viết trước và fail khi code chưa có dòng `connectivity_type`: mock provider chỉ sinh giá trị giả cho thuộc tính computed ([tài liệu Terraform](https://developer.hashicorp.com/terraform/language/tests/mocking)), và kết quả chạy test cho thấy `connectivity_type` không được đặt thì có giá trị `null`. Vì vậy test với mock không thấy giá trị mặc định của provider, chỉ thấy giá trị ghi trong code. Agent đã thử phá 3 chỗ và thấy test bắt được: route luôn trỏ NAT của `azs[0]` (run `nat_per_az` fail), endpoint chỉ gắn 1 route table (run `s3_endpoint` fail), private subnet tự cấp IP public (run `private_subnets` fail).
 
 `envs/dev/tests/dev.tftest.hcl`: test chỉ plan, nên ID là unknown; test kiểm số phần tử (2 private subnet, 1 NAT) và giá trị đọc từ `terraform.tfvars`.
 
@@ -204,11 +231,15 @@ Mở PR vào `main`, mô tả có `Closes #<số issue của Task 4>`. Job `chec
 6. **Vì sao NAT, Elastic IP và route table dùng `for_each` theo AZ thay cho `count`?**
    Gợi ý: khóa ổn định. Chuyển từ 1 NAT sang mỗi AZ 1 NAT chỉ thêm resource có khóa `ap-southeast-1b`; NAT của `ap-southeast-1a` giữ nguyên, không bị tạo lại.
 
+7. **Checkov báo một lỗi mà bạn tin là báo nhầm. Bạn làm gì?**
+   Gợi ý: đọc định nghĩa check để biết nó đòi gì; chạy riêng check đó (`checkov -d <thư mục> --check <ID>`) để xem resource nào fail; thử viết code rõ hơn cho công cụ (ở task này NAT lặp trên `aws_eip.nat`), rồi kiểm công cụ hết báo và test vẫn pass. Không viết lại được thì mới skip, kèm lý do trong resource, một dòng trong ADR 0007 và người duyệt đồng ý.
+
 ## Bài tự làm
 
 1. Thêm assertion vào run `nat_per_az` trong `modules/network/tests/network.tftest.hcl`: cả 2 NAT có Name tag `devop2-test-nat-<az>`. Làm theo TDD: viết assertion sai trước (ví dụ đổi tên mong đợi), chạy `terraform test` trong `modules/network` để thấy fail, rồi sửa cho đúng.
 2. Trong `envs/dev/terraform.tfvars`, tạm đổi `single_nat_gateway = false`, rồi chạy `terraform test` trong `envs/dev`. Assertion nào fail, và thông báo lỗi nói gì? Trả lại `true`.
 3. Sau khi apply ở Bước 1 (trước khi gỡ): tạm đổi `single_nat_gateway = false` và chạy `terraform plan` (chỉ plan, không apply). Plan thêm những resource nào, đổi resource nào, và vì sao subnet và route table không bị tạo lại? Trả lại `true` rồi chạy `terraform plan` lần nữa để thấy `No changes`.
+4. Trong `modules/network/main.tf`, tạm đổi `aws_nat_gateway.this` về cách viết cũ: `for_each = toset(local.nat_azs)` và `allocation_id = aws_eip.nat[each.key].allocation_id`. Ở gốc repo chạy `checkov -d modules/network --check CKV2_AWS_19`, rồi chạy `terraform test` trong `modules/network`. Checkov báo gì, còn test thì sao? Vì sao hai công cụ cho kết quả khác nhau? Trả lại code như cũ và chạy lại cả hai lệnh.
 
 ## Báo lại cho agent
 
