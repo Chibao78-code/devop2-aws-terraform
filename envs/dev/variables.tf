@@ -37,3 +37,13 @@ variable "public_subnet_cidrs" {
   type        = list(string)
   description = "IPv4 CIDR blocks of the public subnets, one per Availability Zone."
 }
+
+variable "private_subnet_cidrs" {
+  type        = list(string)
+  description = "IPv4 CIDR blocks of the private subnets, one per Availability Zone."
+}
+
+variable "single_nat_gateway" {
+  type        = bool
+  description = "true: one NAT gateway shared by every private subnet (lower cost). false: one NAT gateway per Availability Zone (high availability). See ADR 0003."
+}

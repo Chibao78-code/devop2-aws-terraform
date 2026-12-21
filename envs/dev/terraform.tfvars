@@ -6,6 +6,11 @@ environment = "dev"
 owner          = "Dinh Chi Bao"
 repository_url = "https://github.com/Chibao78-code/devop2-aws-terraform"
 
-vpc_cidr            = "10.10.0.0/16"
-azs                 = ["ap-southeast-1a", "ap-southeast-1b"]
-public_subnet_cidrs = ["10.10.0.0/24", "10.10.1.0/24"]
+vpc_cidr             = "10.10.0.0/16"
+azs                  = ["ap-southeast-1a", "ap-southeast-1b"]
+public_subnet_cidrs  = ["10.10.0.0/24", "10.10.1.0/24"]
+private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0/24"]
+
+# One NAT gateway, in ap-southeast-1a, shared by both private subnets to save
+# cost. prod uses one per AZ. See docs/adr/0003-nat-gateway-layout.md.
+single_nat_gateway = true

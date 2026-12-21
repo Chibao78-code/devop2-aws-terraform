@@ -12,3 +12,23 @@ output "public_subnet_ids" {
   description = "IDs of the public subnets, in the order of var.azs."
   value       = module.network.public_subnet_ids
 }
+
+output "private_subnet_ids" {
+  description = "IDs of the private subnets, in the order of var.azs."
+  value       = module.network.private_subnet_ids
+}
+
+output "private_route_table_ids" {
+  description = "IDs of the private route tables, one per Availability Zone, in the order of var.azs."
+  value       = module.network.private_route_table_ids
+}
+
+output "nat_gateway_ids" {
+  description = "IDs of the NAT gateways: one when var.single_nat_gateway is true, otherwise one per Availability Zone."
+  value       = module.network.nat_gateway_ids
+}
+
+output "s3_endpoint_id" {
+  description = "ID of the S3 gateway endpoint attached to the private route tables."
+  value       = module.network.s3_endpoint_id
+}

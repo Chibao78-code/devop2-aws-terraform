@@ -1,7 +1,14 @@
 # Checks that the dev root wires the modules with the dev inputs from
 # terraform.tfvars. The AWS provider is mocked, so no credentials are needed.
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # The network module reads the Region for the S3 endpoint service name.
+  mock_data "aws_region" {
+    defaults = {
+      region = "ap-southeast-1"
+    }
+  }
+}
 
 run "dev_network" {
   command = plan
@@ -32,6 +39,26 @@ run "dev_network" {
   }
 
   assert {
+    condition     = var.private_subnet_cidrs == tolist(["10.10.10.0/24", "10.10.11.0/24"])
+    error_message = "dev private subnets must follow the IP plan in docs/conventions.md."
+  }
+
+  assert {
+    condition     = var.single_nat_gateway == true
+    error_message = "dev must share one NAT gateway between the Availability Zones to save cost (ADR 0003)."
+  }
+
+  assert {
+    condition     = length(module.network.private_subnet_ids) == 2
+    error_message = "dev must have one private subnet in each of the two Availability Zones."
+  }
+
+  assert {
+    condition     = length(module.network.nat_gateway_ids) == 1
+    error_message = "dev must have exactly one NAT gateway."
+  }
+
+  assert {
     condition     = local.name_prefix == "devop2-dev"
     error_message = "Resource names in dev must start with devop2-dev (devop2-<env>-<component>)."
   }
@@ -39,5 +66,14 @@ run "dev_network" {
   assert {
     condition     = output.vpc_cidr == "10.10.0.0/16" && length(output.public_subnet_ids) == 2
     error_message = "The root must output the VPC CIDR and both public subnet IDs."
+  }
+
+  assert {
+    condition = (
+      length(output.private_subnet_ids) == 2 &&
+      length(output.private_route_table_ids) == 2 &&
+      length(output.nat_gateway_ids) == 1
+    )
+    error_message = "The root must output both private subnet IDs, both private route table IDs and the single NAT gateway ID."
   }
 }
