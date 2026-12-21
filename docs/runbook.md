@@ -52,7 +52,7 @@ The state bucket cannot hold its own state before it exists, so the first apply 
 3. Apply with local state:
 
    ```powershell
-   Set-Location C:\Devops\Devop2\bootstrap
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
    terraform init
    terraform plan -out=tfplan
    terraform apply tfplan
@@ -85,7 +85,7 @@ If a crashed run leaves a stale lock, confirm that no Terraform process is still
 NAT gateways and load balancers are billed per hour, even when idle. At the end of every working session, destroy each environment you applied:
 
 ```powershell
-Set-Location C:\Devops\Devop2\envs\dev
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 terraform destroy
 ```
 
@@ -94,7 +94,7 @@ Check the Billing console the next day.
 ## Local quality checks
 
 ```powershell
-Set-Location C:\Devops\Devop2
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform"
 powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 ```
 

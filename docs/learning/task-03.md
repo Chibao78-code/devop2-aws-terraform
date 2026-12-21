@@ -37,7 +37,7 @@ Sau task này bạn có:
 Mở `envs/dev/terraform.tf`, thay `REPLACE-WITH-STATE-BUCKET-NAME` bằng tên bucket. Lấy tên bằng lệnh:
 
 ```powershell
-terraform -chdir=C:\Devops\Devop2\bootstrap output -raw state_bucket_name
+terraform "-chdir=C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap" output -raw state_bucket_name
 ```
 
 Hoặc gửi tên bucket cho agent để agent điền. Tên bucket không chứa account ID nên dán vào chat được.
@@ -48,7 +48,7 @@ Khối `backend` không dùng được biến, nên tên bucket phải ghi thẳ
 
 ```powershell
 $env:AWS_PROFILE = "devop2"
-Set-Location C:\Devops\Devop2\envs\dev
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 terraform init
 terraform plan -out=tfplan
 ```
@@ -84,7 +84,7 @@ AWS không tính phí cho VPC ([tài liệu VPC](https://docs.aws.amazon.com/vpc
 Làm sau khi PR của Task 2 đã merge vào `main`:
 
 ```powershell
-Set-Location C:\Devops\Devop2
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform"
 git switch main
 git pull
 git switch -c task-03-network-public

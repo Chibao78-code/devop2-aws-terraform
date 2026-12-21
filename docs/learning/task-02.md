@@ -39,7 +39,7 @@ Sau task này bạn có:
    ```powershell
    $env:AWS_PROFILE = "devop2"
    $env:TF_VAR_budget_email = "<email của bạn>"
-   Set-Location C:\Devops\Devop2\bootstrap
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
    terraform init
    terraform plan -out=tfplan
    ```

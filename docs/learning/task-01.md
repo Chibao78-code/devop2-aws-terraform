@@ -141,7 +141,7 @@ Task 2 sẽ tạo AWS Budgets $20/tháng bằng Terraform. Nếu trong Billing c
 ### Bước 5. Chạy script kiểm tra
 
 ```powershell
-Set-Location C:\Devops\Devop2
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform"
 powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 $LASTEXITCODE
 ```
@@ -157,7 +157,7 @@ Repo để public nên email trong commit ai cũng thấy. Dùng email noreply c
 Trong lúc bạn làm Task 1, nhóm agent đã viết sẵn file cho các task sau (ví dụ `modules/`, `bootstrap/`, `.github/`, `docs/backlog/`). Vì vậy **không chạy `git add .`**. Commit đầu tiên chỉ gồm các file của Task 1:
 
 ```powershell
-Set-Location C:\Devops\Devop2
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform"
 git init -b main
 git config user.name "Dinh Chi Bao"
 git config user.email "<địa chỉ noreply của bạn>"
