@@ -33,7 +33,7 @@ variable "azs" {
 
 variable "public_subnet_cidrs" {
   type        = list(string)
-  description = "One IPv4 CIDR block per Availability Zone for the public subnets, in the order of azs."
+  description = "One IPv4 CIDR block per Availability Zone for the public subnets, in the order of azs. Each block must be inside vpc_cidr and must not overlap another subnet block."
 
   validation {
     condition     = length(var.public_subnet_cidrs) == length(var.azs)
@@ -48,11 +48,28 @@ variable "public_subnet_cidrs" {
     ])
     error_message = "Every entry in public_subnet_cidrs must be a valid IPv4 CIDR block written with its network address, for example 10.10.0.0/24. IPv6 blocks and blocks with host bits set, such as 10.10.0.5/24, are rejected."
   }
+
+  validation {
+    # A subnet block is inside the VPC block when its prefix is at least as
+    # long as the VPC prefix, and both have the same network address at the
+    # VPC prefix length. An entry that is not a valid CIDR block counts as
+    # outside (try returns false); the rule above reports it too. A rule that
+    # refers to another variable waits for that variable's rules, and Terraform
+    # skips it when they fail, so vpc_cidr is a valid IPv4 block here.
+    condition = alltrue([
+      for cidr in var.public_subnet_cidrs : try(
+        tonumber(split("/", cidr)[1]) >= tonumber(split("/", var.vpc_cidr)[1]) &&
+        cidrhost("${cidrhost(cidr, 0)}/${split("/", var.vpc_cidr)[1]}", 0) == cidrhost(var.vpc_cidr, 0),
+        false
+      )
+    ])
+    error_message = "Every entry in public_subnet_cidrs must be inside vpc_cidr, for example 10.10.0.0/24 inside 10.10.0.0/16."
+  }
 }
 
 variable "private_subnet_cidrs" {
   type        = list(string)
-  description = "One IPv4 CIDR block per Availability Zone for the private subnets, in the order of azs."
+  description = "One IPv4 CIDR block per Availability Zone for the private subnets, in the order of azs. Each block must be inside vpc_cidr and must not overlap another subnet block."
 
   validation {
     condition     = length(var.private_subnet_cidrs) == length(var.azs)
@@ -66,6 +83,40 @@ variable "private_subnet_cidrs" {
       can(cidrnetmask(cidr)) && try(cidrsubnet(cidr, 0, 0) == cidr, false)
     ])
     error_message = "Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block written with its network address, for example 10.10.10.0/24. IPv6 blocks and blocks with host bits set, such as 10.10.10.5/24, are rejected."
+  }
+
+  validation {
+    # The same containment rule as public_subnet_cidrs.
+    condition = alltrue([
+      for cidr in var.private_subnet_cidrs : try(
+        tonumber(split("/", cidr)[1]) >= tonumber(split("/", var.vpc_cidr)[1]) &&
+        cidrhost("${cidrhost(cidr, 0)}/${split("/", var.vpc_cidr)[1]}", 0) == cidrhost(var.vpc_cidr, 0),
+        false
+      )
+    ])
+    error_message = "Every entry in private_subnet_cidrs must be inside vpc_cidr, for example 10.10.10.0/24 inside 10.10.0.0/16."
+  }
+
+  validation {
+    # Two CIDR blocks overlap when their network addresses are equal at the
+    # shorter prefix length of the two: 10.10.2.0/23 and 10.10.3.0/24 are both
+    # 10.10.2.0 at /23. The rule compares every pair of entries across both
+    # lists by index, and skips each entry paired with itself. Terraform skips
+    # this rule when public_subnet_cidrs fails its own rules, so every public
+    # entry is valid here. A pair with an invalid private entry cannot be
+    # compared and counts as not overlapping (try returns true). Otherwise a
+    # typo such as 10.10.11.0 would also get the overlap message below; the
+    # IPv4 rule above already reports it.
+    condition = alltrue(flatten([
+      for i, a in concat(var.public_subnet_cidrs, var.private_subnet_cidrs) : [
+        for j, b in concat(var.public_subnet_cidrs, var.private_subnet_cidrs) : try(
+          cidrhost("${cidrhost(a, 0)}/${min(tonumber(split("/", a)[1]), tonumber(split("/", b)[1]))}", 0) !=
+          cidrhost("${cidrhost(b, 0)}/${min(tonumber(split("/", a)[1]), tonumber(split("/", b)[1]))}", 0),
+          true
+        ) if i != j
+      ]
+    ]))
+    error_message = "No two CIDR blocks in public_subnet_cidrs and private_subnet_cidrs may overlap, not even partly; for example 10.10.2.0/23 overlaps 10.10.3.0/24. This rule checks both lists, so it also reports an overlap between two public blocks."
   }
 }
 

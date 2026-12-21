@@ -38,9 +38,11 @@ module "network" {
 | `name_prefix` | `string` | | Prefix for the `Name` tag of every resource, for example `devop2-dev` |
 | `vpc_cidr` | `string` | | IPv4 CIDR block of the VPC, written with its network address: `10.10.0.0/16`, not `10.10.0.5/16`. IPv6 blocks are rejected |
 | `azs` | `list(string)` | | At least two different Availability Zones. The subnet CIDR lists follow this order |
-| `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address |
-| `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address |
+| `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
+| `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
 | `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway in `azs[0]`, shared by every private subnet. `false`: one NAT gateway per AZ |
+
+The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC or an overlapping subnet only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public.
 
 ## Outputs
 

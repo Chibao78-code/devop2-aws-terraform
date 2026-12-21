@@ -468,3 +468,66 @@ run "rejects_private_cidr_with_host_bits" {
 
   expect_failures = [var.private_subnet_cidrs]
 }
+
+# Every subnet CIDR block must be inside vpc_cidr, and no two subnet blocks may
+# overlap. Without these rules only AWS rejects such subnets, during the
+# deployment, when the Elastic IP and the NAT gateway may already exist
+# (docs/qa/review-task-04.md, R4-02).
+run "rejects_public_cidr_outside_vpc" {
+  command = plan
+
+  variables {
+    # A valid IPv4 block, but outside 10.10.0.0/16.
+    public_subnet_cidrs = ["10.10.0.0/24", "10.99.1.0/24"]
+  }
+
+  expect_failures = [var.public_subnet_cidrs]
+}
+
+run "rejects_private_cidr_outside_vpc" {
+  command = plan
+
+  variables {
+    # A valid IPv4 block, but outside 10.10.0.0/16.
+    private_subnet_cidrs = ["10.10.10.0/24", "10.99.11.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_private_cidr_equal_to_public" {
+  command = plan
+
+  variables {
+    # 10.10.0.0/24 is also the first public block.
+    private_subnet_cidrs = ["10.10.0.0/24", "10.10.11.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_private_cidr_covering_public" {
+  command = plan
+
+  variables {
+    # 10.10.2.0/23 covers 10.10.2.0 to 10.10.3.255, so it contains the public
+    # block 10.10.3.0/24. The two blocks start at different addresses, so only
+    # a comparison at the shorter prefix length (/23) finds the overlap.
+    public_subnet_cidrs  = ["10.10.0.0/24", "10.10.3.0/24"]
+    private_subnet_cidrs = ["10.10.2.0/23", "10.10.11.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_overlapping_public_cidrs" {
+  command = plan
+
+  variables {
+    # Both overlapping blocks are public. The overlap rule sits on
+    # private_subnet_cidrs, so the error is reported there.
+    public_subnet_cidrs = ["10.10.0.0/24", "10.10.0.0/25"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
