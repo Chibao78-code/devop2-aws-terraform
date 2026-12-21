@@ -10,6 +10,7 @@ Các bước cần bạn làm (apply, migrate state, demo lock, tạo issue, rul
 - [x] 2. `bootstrap/`: hậu tố ngẫu nhiên, state bucket, budget hằng tháng không tính credit, lock file cho `windows_amd64` và `linux_amd64`, test.
 - [x] 3. Quy trình giao hàng: `.github/workflows/ci.yml` (job `checks`, Action pin theo commit SHA), `.github/pull_request_template.md`, script tạo issue cho Task 2-17.
 - [x] 4. Tài liệu Task 2: ADR 0002 (S3 backend với `use_lockfile`), ADR 0007 (ngoại lệ Checkov), comment trong `.checkov.yaml`, runbook (bootstrap và migrate state), learning note và khung evidence.
+- [x] 4b. Bổ sung test theo QA review Task 2 (R2-06 tên bucket, R2-07 thông báo budget); tester PASS ngày 2026-12-21 (`docs/qa/review-task-02.md` mục 9).
 
 ## Task 3: network phần 1 và root `envs/dev`
 

@@ -131,6 +131,7 @@ Mỗi agent kết thúc bằng một báo cáo tiếng Việt:
 - Luật ghi file của Kiro không áp cho lệnh shell ([Kiro: permissions](https://kiro.dev/docs/permissions.md)). Vì vậy BA không có shell, còn dev và tester chỉ chạy được danh sách lệnh. Danh sách này là rào chắn chống nhầm, không phải sandbox: code Terraform và test do agent viết vẫn có thể chạy chương trình khi `terraform test` hay `node --test` chạy. Vì vậy TL review diff trước khi giao cho tester.
 - Hook chặn lệnh dò theo chữ trong toàn bộ lời gọi công cụ, kể cả commit message. Trong lệnh shell và commit message, không viết tên lệnh nguy hiểm hay đường dẫn cấu hình hook; tả bằng lời thường.
 - Tài liệu Kiro chưa nói rõ hook PreToolUse có chạy cho agent con không. Chạy thử ngày 2026-12-21 cho thấy có, và hook chạy trước luật của agent (mục 10).
+- Trên Windows PowerShell 5.1, `terraform test -filter=tests/<file>` không khớp file nào nhưng vẫn exit 0 với `0 passed`. Viết `"-filter=tests\<file>.tftest.hcl"`, có ngoặc kép và dấu `\` (`docs/qa/review-task-02.md`, R2-16).
 
 ## 10. Kết quả chạy thử
 
