@@ -8,7 +8,7 @@ Rules that every change in this repository follows. TFLint, Checkov and `scripts
 |---|---|---|
 | AWS resource names | `devop2-<env>-<component>` | `devop2-dev-alb` |
 | S3 buckets | `devop2-<purpose>-<random hex>` (no account ID in the name) | `devop2-tfstate-a1b2c3` |
-| Terraform labels | snake_case nouns without the resource type; `this` or `main` when a module has one resource of that type | `aws_lb.this`, `aws_subnet.public` |
+| Terraform labels | snake_case nouns without the resource type; `this` or `main` when a module has one resource of that type, or a noun that names the purpose when it says more (for example `aws_eip.nat`, `aws_vpc_endpoint.s3`) | `aws_lb.this`, `aws_subnet.public` |
 | Variables and outputs | snake_case; numbers carry their unit | `health_check_interval_seconds` |
 | Git branches | `task-NN-short-name` | `task-03-network-public` |
 | Commit messages | [Conventional Commits](https://www.conventionalcommits.org/) | `feat(network): add public subnets` |
