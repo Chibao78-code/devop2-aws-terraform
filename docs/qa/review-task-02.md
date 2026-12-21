@@ -206,3 +206,240 @@ These changes landed while the review was running. They close gaps that existed 
 - The `linux_amd64` hashes in the lock file: proving them needs the Linux provider packages, which are not on this machine.
 - Anything that needs AWS: there are no credentials. Real behavior (bucket settings, budget emails, locking, state encryption) is covered by the manual tests in `docs/qa/test-plan.md`.
 - Other Task 2 deliverables outside the two folders (`.github/workflows/ci.yml`, `.github/pull_request_template.md`, the issue script, the learning note and the evidence template) appeared during the review. They are not part of this snapshot review. The test plan covers them.
+
+## 9. Round 2 (2026-12-21): test gaps R2-06 and R2-07
+
+| Item | Value |
+|---|---|
+| Reviewer | Tester agent (`tester`), QA round 2 |
+| Date | 2026-12-21 |
+| Branch | `task-02-test-gaps`, compared with `chore/agent-team` at `3e449c9` |
+| Reviewed against | Section 6 of this file (R2-06, R2-07); `docs/plan.md` section 5.4; acceptance criteria AC-1 to AC-5 in the tech lead's assignment |
+| Tools | Terraform v1.17.3 on windows_amd64; AWS provider 6.75.0 (mocked) and random 3.9.1 from the lock file; TFLint and Checkov as called by `scripts/check.ps1` |
+
+Sections 1 to 8 record round 1 and are unchanged. Line numbers in this section refer to the files at commit `864015c`.
+
+### 9.1 Commits and scope
+
+| Commit | Message | File changed |
+|---|---|---|
+| `9931192` | test(secure-bucket): cover remaining bucket naming rules (task 02) | `modules/secure-bucket/tests/secure_bucket.tftest.hcl` (+117) |
+| `4402837` | test(bootstrap): check budget operator, subscribers and invalid amounts (task 02) | `bootstrap/tests/bootstrap.tftest.hcl` (+34, -4) |
+| `864015c` | docs(learning): explain the task 02 test additions (task 02) | `docs/learning/task-02.md` (+22) |
+
+`git diff --stat chore/agent-team..HEAD` lists the same three files (173 insertions, 4 deletions). No `.tf` file outside a `tests/` folder changed. The working tree was clean when this round started, so the dev's temporary code edits (`docs/learning/task-02.md:134-137`) were reverted.
+
+### 9.2 Commands and main output
+
+Full quality gate at `864015c`, before any QA change, from the repository root:
+
+```text
+PS> $env:TF_PLUGIN_CACHE_DIR = 'C:\Users\a\Downloads\New folder\devop2-aws-terraform\.terraform\plugin-cache'; powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check.ps1
+==> terraform test (bootstrap)
+Success! 4 passed, 0 failed.
+==> terraform test (modules/secure-bucket)
+Success! 19 passed, 0 failed.
+==> checkov
+Passed checks: 24, Failed checks: 0, Skipped checks: 4
+
+================ Summary ================
+PASS  terraform fmt -check -recursive
+PASS  terraform init (bootstrap)
+PASS  terraform validate (bootstrap)
+PASS  terraform test (bootstrap)
+PASS  terraform init (modules/network)
+PASS  terraform validate (modules/network)
+PASS  terraform test (modules/network)
+PASS  terraform init (modules/secure-bucket)
+PASS  terraform validate (modules/secure-bucket)
+PASS  terraform test (modules/secure-bucket)
+PASS  terraform init (envs/dev)
+PASS  terraform validate (envs/dev)
+PASS  terraform test (envs/dev)
+PASS  tflint --init
+PASS  tflint --recursive
+PASS  checkov
+SKIP  node --test: no app/package.json yet
+
+All checks passed.
+(exit code 0)
+```
+
+`terraform test -verbose` in `modules/secure-bucket/` (excerpts):
+
+```text
+  run "accepts_name_with_3_characters"... pass
+  # aws_s3_bucket.this will be updated in-place
+  ~ resource "aws_s3_bucket" "this" {
+      ~ bucket                      = "devop2-test-a1b2c3" -> "abc"
+Plan: 0 to add, 1 to change, 0 to destroy.
+
+  run "rejects_name_that_is_too_long"... pass
+Error: Invalid value for variable
+  on tests\secure_bucket.tftest.hcl line 145, in run "rejects_name_that_is_too_long":
+    │ var.name is "devop2-test-01234567890123456789012345678901234567890123456789ab"
+This was checked by the validation rule at variables.tf:5,3-13.
+
+  run "rejects_reserved_suffix_an"... pass
+Error: Invalid value for variable
+  on tests\secure_bucket.tftest.hcl line 265, in run "rejects_reserved_suffix_an":
+    │ var.name is "devop2-test-an"
+This was checked by the validation rule at variables.tf:10,3-13.
+```
+
+`terraform test -verbose "-filter=tests\bootstrap.tftest.hcl"` in `bootstrap/` (excerpts):
+
+```text
+  run "rejects_zero_budget"... pass
+  on tests\bootstrap.tftest.hcl line 96, in run "rejects_zero_budget":
+    │ var.monthly_budget_usd is "0"
+This was checked by the validation rule at variables.tf:22,3-13.
+  run "rejects_negative_budget"... pass
+  on tests\bootstrap.tftest.hcl line 106, in run "rejects_negative_budget":
+    │ var.monthly_budget_usd is "-5"
+This was checked by the validation rule at variables.tf:22,3-13.
+```
+
+Temporary runs: sections 9.4 to 9.6 rely on run blocks that I added to the two new QA test files for one execution and removed before the commit. They read the reviewed files with `file()`, so no value from those files was typed again by hand.
+
+After the QA tests were added (section 9.6), the full quality gate gave the same 16 PASS and 1 SKIP with exit code 0. `terraform test (bootstrap)` reported 5 passed and `terraform test (modules/secure-bucket)` reported 23 passed.
+
+### 9.3 Acceptance criteria
+
+| AC | Criterion | Result | Evidence |
+|---|---|---|---|
+| AC-1 | Each remaining R2-06 gap has its own run | Pass | Detail table below |
+| AC-2 | Both notification asserts check `comparison_operator` and the recipient list | Pass | `bootstrap/tests/bootstrap.tftest.hcl`, run `creates_state_bucket_and_budget`: the ACTUAL assert at lines 50-61 (operator at line 54, recipients at lines 57-58) and the FORECASTED assert at lines 63-74 (operator at line 67, recipients at lines 70-71). Each one requires `GREATER_THAN` and exactly one address equal to `var.budget_email`. The test-side mutations in 9.5 show that both comparisons can fail. |
+| AC-3 | `"0"` and `"-5"` are rejected by the validation | Pass | Same file: `rejects_zero_budget` (lines 92-100, input at line 96) and `rejects_negative_budget` (lines 102-110, input at line 106). The verbose output shows that both stop at the validation rule at `bootstrap/variables.tf:22`. |
+| AC-4 | `scripts/check.ps1` exits 0; the diff holds only the 2 test files and the learning note | Pass | 9.2 (exit code 0 before and after the QA tests); 9.1 (3 files) |
+| AC-5 | The dev tried to break the code; the tester checks at least one case | Pass | Dev: four code mutations in `docs/learning/task-02.md:134-137`, not re-run (9.9). Tester: a mutation table for the reserved-name rule and test-side mutations of the AC-2 asserts (9.5), and five new edge-case runs (9.6). |
+
+AC-1 detail. All runs are in `modules/secure-bucket/tests/secure_bucket.tftest.hcl`. "Rule" is the validation block that the verbose output names.
+
+| R2-06 gap | Run | Lines | Input (measured length) | Rule |
+|---|---|---|---|---|
+| Longer than 63 characters | `rejects_name_that_is_too_long` | 140-149 | literal at line 145 (64) | `variables.tf:5` |
+| Ends with a hyphen | `rejects_name_that_ends_with_a_hyphen` | 171-179 | `devop2-test-` (12) | `variables.tf:5` |
+| Prefix `sthree-` | `rejects_reserved_prefix_sthree` | 201-209 | `sthree-devop2-test` (18) | `variables.tf:10` |
+| Prefix `amzn-s3-demo-` | `rejects_reserved_prefix_amzn_s3_demo` | 211-219 | `amzn-s3-demo-devop2-test` (24) | `variables.tf:10` |
+| Valid name at the lower limit | `accepts_name_with_3_characters` | 94-110 | `abc` (3), length asserted at line 102 | accepted |
+| Valid name at the upper limit | `accepts_name_with_63_characters` | 112-128 | literal at line 116 (63), length asserted at line 120 | accepted |
+| Suffix `--ol-s3` | `rejects_reserved_suffix_ol_s3` | 231-239 | `devop2-test--ol-s3` (18) | `variables.tf:10` |
+| Suffix `--x-s3` | `rejects_reserved_suffix_x_s3` | 241-249 | `devop2-test--x-s3` (17) | `variables.tf:10` |
+| Suffix `--table-s3` | `rejects_reserved_suffix_table_s3` | 251-259 | `devop2-test--table-s3` (21) | `variables.tf:10` |
+| Suffix `-an` | `rejects_reserved_suffix_an` | 261-269 | `devop2-test-an` (14) | `variables.tf:10` |
+
+Each negative input breaks exactly one rule. The verbose output shows one error per run, from the intended validation block, so no run passes for the wrong reason. The older runs keep this property: `ab`, the uppercase name, the leading hyphen and the periods stop at `variables.tf:5`; `xn--` and `-s3alias` stop at `variables.tf:10`.
+
+### 9.4 Measured length of every name literal
+
+A temporary run read `tests/secure_bucket.tftest.hcl` with `file()`, collected every `name = "..."` literal with `regexall()`, and printed `length()` of each one through a failing assert.
+
+| Literal | Length |
+|---|---|
+| `devop2-test-a1b2c3` (file-level default) | 18 |
+| `abc` | 3 |
+| `devop2-test-01234567890123456789012345678901234567890123456789a` | 63 |
+| `ab` | 2 |
+| `devop2-test-01234567890123456789012345678901234567890123456789ab` | 64 |
+| `Devop2-Test-Bucket` | 18 |
+| `-devop2-test` | 12 |
+| `devop2-test-` | 12 |
+| `devop2.test.bucket` | 18 |
+| `xn--devop2-test` | 15 |
+| `sthree-devop2-test` | 18 |
+| `amzn-s3-demo-devop2-test` | 24 |
+| `devop2-test-s3alias` | 19 |
+| `devop2-test--ol-s3` | 18 |
+| `devop2-test--x-s3` | 17 |
+| `devop2-test--table-s3` | 21 |
+| `devop2-test-an` | 14 |
+
+The boundary literals are 2, 3, 63 and 64 characters long, as the run names and the comment at line 144 say.
+
+### 9.5 Test design
+
+**Shared state of the two boundary runs.** The tech lead asked whether `accepts_name_with_3_characters` and `accepts_name_with_63_characters` may share state with `secure_defaults`, which uses `command = apply`.
+
+- Observed: both runs plan `~ update in-place` of `aws_s3_bucket.this`, with `Plan: 0 to add, 1 to change, 0 to destroy` (9.2). The dev's statement is right: the mock provider does not plan a replacement when the bucket name changes.
+- Against AWS the plan would differ. The provider documentation for v6.75.0 (`website/docs/r/s3_bucket.html.markdown`) marks `bucket` as "Forces new resource". A real plan would replace the bucket, and `prevent_destroy` would stop that plan with an error.
+- What the two runs prove does not depend on update or replace: the variable validation accepts the name, and the name reaches `aws_s3_bucket.this.bucket`. If a later Terraform release made the mock plan replacements, the runs would fail with a lifecycle error. They would not pass by mistake.
+- The alternative works. In a temporary file, after an apply run with `devop2-test-a1b2c3`, a plan with the name `abc` showed `~ update in-place` in the shared state and `+ create` in a run with `state_key = "naming"`. The Terraform documentation describes `state_key` in "Tests", section "Modules state".
+- Conclusion: acceptable as it is. Separate state is optional hardening (R2-14). The new QA file has no apply run, so its runs always plan a create.
+
+**Mutation table for the reserved-name rule.** A temporary run read the pattern at `modules/secure-bucket/variables.tf:11` with `file()`, made three broken copies of it, and counted the matches for every name literal in both test files. One match or more means that the name would be rejected.
+
+| Broken copy of the pattern | Positive names in the dev's runs | Reserved names in the dev's runs | New QA runs |
+|---|---|---|---|
+| `$` removed: suffixes match anywhere | 0 matches, still accepted | 1 match each, still rejected | The suffix name has 5 matches, so `accepts_reserved_suffixes_inside_a_name` fails |
+| `^` removed: prefixes match anywhere | 0 matches | 1 match each | The prefix name has 3 matches, so `accepts_reserved_prefixes_inside_a_name` fails |
+| Parentheses removed: only `xn--` stays tied to the start and `-an` to the end | 0 matches | 1 match each | 2 and 4 matches, so both runs fail |
+
+The dev's runs stay green under all three broken copies, because no positive name in them contains a reserved string. The two new runs catch each of them.
+
+**Test-side mutations of the AC-2 asserts.** Two temporary asserts used the same `anytrue` loop as the real ones but expected `LESS_THAN` and the address `other@example.com`. Both failed against the current code, so the comparisons on the sensitive `notification` set are evaluated and can fail. The failure output was `aws_budgets_budget.monthly.notification is "(sensitive value)"`.
+
+**Claims in the learning note** (`docs/learning/task-02.md:119-139`):
+
+- Failure output hides the notifications as `(sensitive value)`: confirmed above.
+- Runs after an error show `skip`: confirmed. In a temporary file, a run that failed with `Missing expected failure` was followed by `skip`. A run that failed an assert did not stop the next run.
+- The AWS provider's own error `expected length of bucket to be in the range (0 - 63)` under the mock provider (line 139): not re-checked (9.9).
+
+### 9.6 Extra edge cases
+
+New committed runs: `modules/secure-bucket/tests/bucket_name_edge_cases.tftest.hcl` (4 runs) and `bootstrap/tests/budget_amount_edge_cases.tftest.hcl` (1 run). Each file has its own state and uses `command = plan` only.
+
+| Case | Input | Expected, with source | Observed | Run |
+|---|---|---|---|---|
+| Reserved prefixes inside a name | `devop2-xn--sthree-amzn-s3-demo-test` | Accepted: S3 reserves them only at the start [1] | Accepted | `accepts_reserved_prefixes_inside_a_name` |
+| Reserved suffixes inside a name, including `--x-s3` | `devop2-s3alias--ol-s3--x-s3--table-s3-an-test` | Accepted: S3 reserves them only at the end [1] | Accepted | `accepts_reserved_suffixes_inside_a_name` |
+| Two adjacent hyphens | `devop2--test` | Accepted: S3 forbids two adjacent periods, not hyphens [1] | Accepted | `accepts_consecutive_hyphens_inside_a_name` |
+| Underscore | `devop2_test` | Rejected: only lowercase letters, numbers, periods and hyphens are allowed [1] | Rejected by the rule at `variables.tf:5` | `rejects_underscores` |
+| Decimal budget | `"20.5"` | Accepted: matches `([0-9]*\.)?[0-9]+` [2] | Accepted; `limit_amount` is `"20.5"` | `accepts_decimal_budget` |
+| Scientific notation | `"1e3"` | Rejected by the API pattern [2] | Accepted by the validation | none, see R2-13 |
+| Leading plus sign | `"+20"` | Rejected by the API pattern [2] | Accepted | none, see R2-13 |
+| Trailing period | `"20."` | Rejected by the API pattern [2] | Accepted | none, see R2-13 |
+| Infinity | `"Inf"` | Rejected by the API pattern [2] | Accepted | none, see R2-13 |
+| Leading space | `" 20"` | Rejected by the API pattern [2] | Rejected by the validation | not committed, low value |
+
+- [1] General purpose bucket naming rules: https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html (read 2026-12-21)
+- [2] AWS Budgets API reference, `Spend`: https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_budgets_Spend.html (read 2026-12-21)
+
+### 9.7 Status of R2-06 and R2-07
+
+| ID | Status before this round | Status now | Reason |
+|---|---|---|---|
+| R2-06 | Open: no run for a name longer than 63 characters, a trailing hyphen, the prefixes `sthree-` and `amzn-s3-demo-`, or valid names at both length limits (`docs/plan.md` section 5.4) | Closed | AC-1; lengths measured in 9.4 |
+| R2-07 | Open: `comparison_operator`, the recipients, `"0"` and `"-5"` not tested | Closed | AC-2 and AC-3 |
+
+### 9.8 New findings
+
+No blocker, major or minor finding.
+
+| ID | Severity | File and line | Finding | Recommendation |
+|---|---|---|---|---|
+| R2-13 | info | `bootstrap/variables.tf:22-25` | `try(tonumber(var.monthly_budget_usd) > 0, false)` accepts `"1e3"`, `"+20"`, `"20."` and `"Inf"`. Plans with the mock provider passed for all four in a temporary run. The AWS Budgets API accepts only amounts that match `([0-9]*\.)?[0-9]+` [2], so these values pass `terraform plan` and would fail only when AWS is called. Risk is low: the amount is the default `"20"` unless someone overrides it. Not checked against the live API. | Optional, for the dev: put `can(regex("^([0-9]*\\.)?[0-9]+$", var.monthly_budget_usd)) &&` in front of the current condition, and add one `expect_failures` run per value to `bootstrap/tests/budget_amount_edge_cases.tftest.hcl`. |
+| R2-14 | info | `modules/secure-bucket/tests/secure_bucket.tftest.hcl:94-128` | The two boundary runs share state with `secure_defaults` and plan a rename of an existing bucket. Under the mock provider this is an in-place update; against AWS it would be a replacement that `prevent_destroy` blocks. The runs prove what they claim today (9.5). A future change to the mock would make them fail, not pass. | Optional: add `state_key = "naming"` to both runs, or move them to a file without an apply run. |
+| R2-15 | info | `modules/secure-bucket/tests/secure_bucket.tftest.hcl:144-145` | `rejects_name_that_is_too_long` cannot assert the length of its own input, because the plan stops at the validation. The literal is 64 characters today (9.4), but an edit that made it longer would still pass and would no longer test the boundary. | Optional: build the input from the 63-character run, `name = "${run.accepts_name_with_63_characters.id}b"`. A temporary run confirmed that this form works and that the rule at `variables.tf:5` rejects the result. |
+| R2-16 | info | Windows PowerShell 5.1, `terraform test -filter` | `terraform test -filter=tests/<file>.tftest.hcl` matched no file, printed the warning "Unknown test file" and still exited 0 with `Success! 0 passed, 0 failed.` PowerShell 5.1 cut the unquoted argument at the first period, and Terraform on Windows names test files with a backslash (`tests\secure_bucket.tftest.hcl`). | On Windows, quote the flag and use a backslash: `terraform test "-filter=tests\<file>.tftest.hcl"`, then check the pass count. In CI on Linux, the forward slash is correct. |
+
+### 9.9 Not checked in this round, and why
+
+- The dev's four code mutations (`docs/learning/task-02.md:134-137`) and the provider-side length error (line 139): re-running them needs edits to `bootstrap/main.tf` and `modules/secure-bucket/variables.tf`, and the tester may not edit `.tf` files outside `tests/`. The mutation table and the test-side mutations in 9.5 cover the same risk from the test side.
+- The live AWS Budgets API response to `"1e3"`, `"+20"`, `"20."` and `"Inf"`: it needs AWS credentials. R2-13 relies on the documented pattern.
+- `terraform plan` against AWS, and the real behavior of S3 and AWS Budgets: no credentials in this round. See 9.10.
+- The `checks` job on GitHub: the branch is not pushed yet.
+
+### 9.10 Manual checks for the PO after the bootstrap apply
+
+Run these after `terraform apply` in `bootstrap/` (Task 2 in `docs/plan.md` section 5.7). Every command only reads. Do not paste the account ID or the email address into `docs/evidence/task-02.md`.
+
+- [ ] In `bootstrap/`, `terraform output -raw state_bucket_name` prints `devop2-tfstate-` and 6 characters from `0-9a-f`: 21 characters, inside the 3 to 63 limit.
+- [ ] `aws sts get-caller-identity --query Account --output text` prints the account ID for the next commands.
+- [ ] `aws budgets describe-budget --account-id <ACCOUNT_ID> --budget-name devop2-monthly-cost` shows a `BudgetLimit` of 20 `USD`, `TimeUnit` `MONTHLY` and `CostTypes.IncludeCredit` `false`.
+- [ ] `aws budgets describe-notifications-for-budget --account-id <ACCOUNT_ID> --budget-name devop2-monthly-cost` lists exactly two notifications: `ACTUAL`, `GREATER_THAN`, 80, `PERCENTAGE`; and `FORECASTED`, `GREATER_THAN`, 100, `PERCENTAGE`.
+- [ ] `aws budgets describe-subscribers-for-notification --account-id <ACCOUNT_ID> --budget-name devop2-monthly-cost --notification "NotificationType=ACTUAL,ComparisonOperator=GREATER_THAN,Threshold=80,ThresholdType=PERCENTAGE"` lists one subscriber of type `EMAIL` with the address from `TF_VAR_budget_email`. Repeat with `NotificationType=FORECASTED` and `Threshold=100`. Keep the quotes: without them PowerShell splits the value at the commas.
+- [ ] The Budgets page of the Billing and Cost Management console shows the same two alerts, each with one email recipient.
+- [ ] In the evidence, write "one EMAIL subscriber per alert" instead of the address.
+
+If R2-02 renames the budget before the first apply, use the new name in these commands.
