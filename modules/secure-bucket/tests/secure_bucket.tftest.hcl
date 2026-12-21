@@ -91,11 +91,58 @@ run "custom_noncurrent_version_expiration" {
   }
 }
 
+run "accepts_name_with_3_characters" {
+  command = plan
+
+  variables {
+    name = "abc"
+  }
+
+  assert {
+    condition     = length(var.name) == 3
+    error_message = "The test name must be exactly 3 characters, the shortest name S3 allows."
+  }
+
+  assert {
+    condition     = aws_s3_bucket.this.bucket == var.name
+    error_message = "A valid 3-character name must be accepted as the bucket name."
+  }
+}
+
+run "accepts_name_with_63_characters" {
+  command = plan
+
+  variables {
+    name = "devop2-test-01234567890123456789012345678901234567890123456789a"
+  }
+
+  assert {
+    condition     = length(var.name) == 63
+    error_message = "The test name must be exactly 63 characters, the longest name S3 allows."
+  }
+
+  assert {
+    condition     = aws_s3_bucket.this.bucket == var.name
+    error_message = "A valid 63-character name must be accepted as the bucket name."
+  }
+}
+
 run "rejects_name_that_is_too_short" {
   command = plan
 
   variables {
     name = "ab"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_name_that_is_too_long" {
+  command = plan
+
+  variables {
+    # 64 characters: the name from accepts_name_with_63_characters plus "b".
+    name = "devop2-test-01234567890123456789012345678901234567890123456789ab"
   }
 
   expect_failures = [var.name]
@@ -121,6 +168,16 @@ run "rejects_name_that_starts_with_a_hyphen" {
   expect_failures = [var.name]
 }
 
+run "rejects_name_that_ends_with_a_hyphen" {
+  command = plan
+
+  variables {
+    name = "devop2-test-"
+  }
+
+  expect_failures = [var.name]
+}
+
 run "rejects_periods" {
   command = plan
 
@@ -141,11 +198,71 @@ run "rejects_reserved_prefix" {
   expect_failures = [var.name]
 }
 
+run "rejects_reserved_prefix_sthree" {
+  command = plan
+
+  variables {
+    name = "sthree-devop2-test"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_reserved_prefix_amzn_s3_demo" {
+  command = plan
+
+  variables {
+    name = "amzn-s3-demo-devop2-test"
+  }
+
+  expect_failures = [var.name]
+}
+
 run "rejects_reserved_suffix" {
   command = plan
 
   variables {
     name = "devop2-test-s3alias"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_reserved_suffix_ol_s3" {
+  command = plan
+
+  variables {
+    name = "devop2-test--ol-s3"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_reserved_suffix_x_s3" {
+  command = plan
+
+  variables {
+    name = "devop2-test--x-s3"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_reserved_suffix_table_s3" {
+  command = plan
+
+  variables {
+    name = "devop2-test--table-s3"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "rejects_reserved_suffix_an" {
+  command = plan
+
+  variables {
+    name = "devop2-test-an"
   }
 
   expect_failures = [var.name]
