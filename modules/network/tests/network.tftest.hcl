@@ -93,6 +93,11 @@ run "public_network" {
     ]
     error_message = "public_subnet_ids must follow the order of azs."
   }
+
+  assert {
+    condition     = output.public_subnet_cidr_blocks == ["10.10.0.0/24", "10.10.1.0/24"]
+    error_message = "public_subnet_cidr_blocks must list the CIDR blocks of the public subnets in the order of azs."
+  }
 }
 
 run "private_subnets" {
@@ -172,6 +177,11 @@ run "private_subnets" {
       aws_route_table.private["ap-southeast-1b"].id,
     ]
     error_message = "private_route_table_ids must follow the order of azs."
+  }
+
+  assert {
+    condition     = output.private_subnet_cidr_blocks == ["10.10.10.0/24", "10.10.11.0/24"]
+    error_message = "private_subnet_cidr_blocks must list the CIDR blocks of the private subnets in the order of azs."
   }
 }
 
@@ -305,6 +315,27 @@ run "nat_per_az" {
       aws_nat_gateway.this["ap-southeast-1b"].id,
     ]
     error_message = "nat_gateway_ids must follow the order of azs."
+  }
+}
+
+# The AZs above are already in alphabetical order, so the runs above cannot
+# tell an output in the order of azs from an output sorted by AZ name. This
+# run lists the AZs and both CIDR lists in reverse.
+run "cidr_block_outputs_follow_azs_order" {
+  command = plan
+
+  variables {
+    azs                  = ["ap-southeast-1b", "ap-southeast-1a"]
+    public_subnet_cidrs  = ["10.10.1.0/24", "10.10.0.0/24"]
+    private_subnet_cidrs = ["10.10.11.0/24", "10.10.10.0/24"]
+  }
+
+  assert {
+    condition = (
+      output.public_subnet_cidr_blocks == ["10.10.1.0/24", "10.10.0.0/24"] &&
+      output.private_subnet_cidr_blocks == ["10.10.11.0/24", "10.10.10.0/24"]
+    )
+    error_message = "public_subnet_cidr_blocks and private_subnet_cidr_blocks must follow the order of azs, not the alphabetical order of the AZ names."
   }
 }
 

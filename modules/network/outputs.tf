@@ -13,9 +13,22 @@ output "public_subnet_ids" {
   value       = [for az in var.azs : aws_subnet.public[az].id]
 }
 
+# The CIDR blocks are read from the subnets, not from the input lists, so a
+# root module test can check which blocks the subnets really get. Tests cannot
+# read resources inside a child module, only its outputs.
+output "public_subnet_cidr_blocks" {
+  description = "IPv4 CIDR blocks of the public subnets, in the order of azs."
+  value       = [for az in var.azs : aws_subnet.public[az].cidr_block]
+}
+
 output "private_subnet_ids" {
   description = "IDs of the private subnets, in the order of azs."
   value       = [for az in var.azs : aws_subnet.private[az].id]
+}
+
+output "private_subnet_cidr_blocks" {
+  description = "IPv4 CIDR blocks of the private subnets, in the order of azs."
+  value       = [for az in var.azs : aws_subnet.private[az].cidr_block]
 }
 
 output "private_route_table_ids" {

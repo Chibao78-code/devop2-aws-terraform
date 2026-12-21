@@ -43,6 +43,20 @@ run "dev_network" {
     error_message = "dev private subnets must follow the IP plan in docs/conventions.md."
   }
 
+  # The two asserts above read terraform.tfvars. These two read the CIDR blocks
+  # of the subnets inside the network module, so they also fail when main.tf
+  # passes a list to the wrong module input, for example public and private
+  # swapped (docs/qa/review-task-04.md, R4-01).
+  assert {
+    condition     = module.network.public_subnet_cidr_blocks == ["10.10.0.0/24", "10.10.1.0/24"]
+    error_message = "The public subnets in the network module must use the dev IP plan in docs/conventions.md: 10.10.0.0/24 and 10.10.1.0/24."
+  }
+
+  assert {
+    condition     = module.network.private_subnet_cidr_blocks == ["10.10.10.0/24", "10.10.11.0/24"]
+    error_message = "The private subnets in the network module must use the dev IP plan in docs/conventions.md: 10.10.10.0/24 and 10.10.11.0/24."
+  }
+
   assert {
     condition     = var.single_nat_gateway == true
     error_message = "dev must share one NAT gateway between the Availability Zones to save cost (ADR 0003)."
