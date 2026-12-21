@@ -42,7 +42,7 @@ module "network" {
 | `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
 | `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway, shared by every private subnet. The first AZ in `azs` holds the shared NAT gateway, so changing the first AZ replaces the NAT gateway and its Elastic IP, and the public address of outbound traffic changes. `false`: one NAT gateway per AZ; a new order of `azs` replaces nothing |
 
-The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC or an overlapping subnet only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public.
+The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC or an overlapping subnet only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public. Terraform runs the checks of an input after the checks of every input they refer to, and skips them when one of those fails: when `vpc_cidr` or `public_subnet_cidrs` is wrong, the errors of the inputs that refer to it appear only after the first fix.
 
 ## Outputs
 

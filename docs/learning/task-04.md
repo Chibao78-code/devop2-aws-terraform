@@ -14,17 +14,17 @@ Sau task này mạng dev có thêm:
 | File | Dùng để |
 |---|---|
 | `modules/network/main.tf` | Thêm private subnet, Elastic IP, NAT gateway, route table private, route `0.0.0.0/0` tới NAT, association, S3 gateway endpoint, data source `aws_region` |
-| `modules/network/variables.tf` | Biến `private_subnet_cidrs` (có validation) và `single_nat_gateway` (mặc định `true`) |
-| `modules/network/outputs.tf` | Output `private_subnet_ids`, `private_route_table_ids`, `nat_gateway_ids`, `s3_endpoint_id` |
-| `modules/network/README.md` | Cập nhật bảng resource, inputs, outputs, ví dụ, chi phí |
-| `modules/network/tests/network.tftest.hcl` | 11 run: 5 run cấu hình đúng (`public_network`, `private_subnets`, `single_nat`, `s3_endpoint`, `nat_per_az`) và 6 run đầu vào sai phải bị chặn |
+| `modules/network/variables.tf` | Biến `private_subnet_cidrs` và `single_nat_gateway` (mặc định `true`); validation cho mọi CIDR: IPv4, viết bằng địa chỉ mạng, nằm trong VPC, không chồng nhau |
+| `modules/network/outputs.tf` | Output `private_subnet_ids`, `private_route_table_ids`, `nat_gateway_ids`, `s3_endpoint_id`, `public_subnet_cidr_blocks`, `private_subnet_cidr_blocks` |
+| `modules/network/README.md` | Cập nhật bảng resource, inputs, outputs, ví dụ, chi phí, danh sách test |
+| `modules/network/tests/network.tftest.hcl` | 23 run: 6 run cấu hình đúng (`public_network`, `private_subnets`, `single_nat`, `s3_endpoint`, `nat_per_az`, `cidr_block_outputs_follow_azs_order`) và 17 run đầu vào sai phải bị chặn |
 | `envs/dev/variables.tf`, `terraform.tfvars` | Biến mới cho dev, giá trị theo bảng IP trong `docs/conventions.md`, `single_nat_gateway = true` |
 | `envs/dev/main.tf`, `outputs.tf` | Truyền 2 biến mới vào module, đưa 4 output mới ra root |
-| `envs/dev/tests/dev.tftest.hcl` | Kiểm tra dev dùng đúng CIDR private, 1 NAT, 2 private subnet |
+| `envs/dev/tests/dev.tftest.hcl` | Kiểm tra dev dùng đúng CIDR private, 1 NAT, 2 private subnet, và CIDR mà các subnet trong module thật sự nhận |
 | `docs/adr/0003-nat-gateway-layout.md` | Quyết định: dev 1 NAT, prod mỗi AZ 1 NAT; các phương án đã cân nhắc |
 | `docs/learning/task-04.md` | File này |
 
-Khung bằng chứng `docs/evidence/task-04.md` do BA viết. Lock file của `envs/dev` không đổi, vì task này không thêm provider mới.
+Khung bằng chứng `docs/evidence/task-04.md` do BA viết. Tester thêm 2 file test: `modules/network/tests/nat_layout_edge_cases.tftest.hcl` (3 AZ, đổi thứ tự AZ, đổi kiểu NAT) và `envs/dev/tests/nat_layout_wiring.tftest.hcl` (root có truyền `single_nat_gateway` vào module). Lock file của `envs/dev` không đổi, vì task này không thêm provider mới.
 
 ## Bạn cần làm
 
@@ -201,15 +201,24 @@ Mở PR vào `main`, mô tả có `Closes #<số issue của Task 4>`. Job `chec
 - `aws_route_table_association.private` dùng `for_each = aws_subnet.private`, gắn subnet với route table cùng khóa AZ.
 - `aws_vpc_endpoint.s3` có `route_table_ids = [for az in var.azs : aws_route_table.private[az].id]`: chỉ các route table private, không gắn route table public.
 
-`modules/network/variables.tf`: `private_subnet_cidrs` có 2 validation giống `public_subnet_cidrs` (số CIDR bằng số AZ, mỗi CIDR hợp lệ). `single_nat_gateway` có mặc định `true`, nên ai gọi module mà không nói gì sẽ nhận cấu hình rẻ hơn.
+`modules/network/variables.tf`: mỗi list CIDR có đúng một khối cho mỗi AZ. `single_nat_gateway` có mặc định `true`, nên ai gọi module mà không nói gì sẽ nhận cấu hình rẻ hơn. Các luật kiểm CIDR nằm ở đoạn ngay dưới.
 
-`modules/network/outputs.tf`: các list output dựng theo thứ tự `azs` (hoặc `local.nat_azs` với `nat_gateway_ids`), vì map không giữ thứ tự. Auto Scaling Group ở Task 9 sẽ nhận `private_subnet_ids`.
+**Các luật kiểm CIDR (QA vòng 3, R4-02 và R4-03).** Trước đây subnet nằm ngoài VPC hay chồng lên subnet khác chỉ bị AWS từ chối lúc tạo resource, khi NAT gateway và Elastic IP có thể đã được tạo và bắt đầu tính tiền. Giờ `terraform plan` chặn ngay ở biến đầu vào, trước khi tạo gì.
+
+- *IPv4, viết bằng địa chỉ mạng* (`vpc_cidr` và từng khối của 2 list subnet): `can(cidrnetmask(x)) && try(cidrsubnet(x, 0, 0) == x, false)`. `cidrnetmask` chỉ nhận IPv4 và báo lỗi với IPv6 ([tài liệu](https://developer.hashicorp.com/terraform/language/functions/cidrnetmask)); `can()` đổi lỗi thành `false`. `cidrsubnet(x, 0, 0)` nối thêm 0 bit vào prefix ([tài liệu](https://developer.hashicorp.com/terraform/language/functions/cidrsubnet)), nên trả lại đúng khối đó nhưng viết bằng địa chỉ mạng: `10.10.10.5/24` thành `10.10.10.0/24`, khác đầu vào, nên bị chặn. Code cũ dùng `can(cidrhost(x, 0))`, nhận cả IPv6 lẫn `10.10.10.5/24`. Agent kiểm hành vi của các hàm này bằng run tạm trước khi viết luật.
+- *Nằm trong VPC* (2 list subnet): prefix của subnet dài bằng hoặc hơn prefix của VPC, và địa chỉ mạng của subnet, tính ở độ dài prefix của VPC, bằng địa chỉ mạng của VPC. `10.99.1.0/24` tính ở `/16` là `10.99.0.0`, khác `10.10.0.0`, nên bị chặn.
+- *Không chồng nhau* (đặt trên `private_subnet_cidrs`, kiểm cả 2 list): hai khối chồng nhau khi địa chỉ mạng của chúng bằng nhau ở độ dài prefix ngắn hơn trong hai khối. `10.10.2.0/23` và `10.10.3.0/24` khác nhau nếu so chuỗi, nhưng tính ở `/23` cả hai đều là `10.10.2.0`. Luật dùng 2 vòng `for` lồng nhau theo chỉ số trên `concat(public, private)` và bỏ cặp `i == j`. Vì luật nằm trên `private_subnet_cidrs`, lỗi luôn báo ở biến này, kể cả khi 2 khối chồng nhau đều là public.
+- *`try()`*: với khối gõ sai như `10.10.11.0` (thiếu prefix), `split("/", x)[1]` báo lỗi, và `try(biểu_thức, giá_trị_dự_phòng)` đổi lỗi thành giá trị dự phòng. Luật "nằm trong VPC" dùng `false` theo quyết định của TL, nên khối gõ sai nhận 2 thông báo: sai IPv4 và không nằm trong VPC. Luật "không chồng nhau" dùng `true`: agent thử `false` thì khối gõ sai nhận thêm thông báo "chồng nhau", dù không chồng lên khối nào.
+- *Validation đọc biến khác.* Từ Terraform 1.9, validation của một biến được đọc biến khác ([changelog v1.9.0](https://github.com/hashicorp/terraform/blob/v1.9/CHANGELOG.md)). Terraform chạy các validation của mỗi biến trong một node riêng của graph, sau node của những biến mà chúng đọc ([`node_variable_validation.go`, v1.17.3](https://github.com/hashicorp/terraform/blob/v1.17.3/internal/terraform/node_variable_validation.go)); node nào lỗi thì Terraform bỏ qua mọi node phụ thuộc vào nó ([`dag/walk.go`, v1.17.3](https://github.com/hashicorp/terraform/blob/v1.17.3/internal/dag/walk.go)), tức bỏ qua toàn bộ validation của biến phụ thuộc. Hệ quả, agent đã thấy khi chạy thử: `vpc_cidr` sai thì chỉ có lỗi của `vpc_cidr`, không kèm lỗi "không nằm trong VPC"; `public_subnet_cidrs` sai thì mọi lỗi của `private_subnet_cidrs`, kể cả lỗi số phần tử, chỉ hiện sau khi sửa xong public.
+- *Thử phá*, mỗi lần một chỗ rồi trả lại: so ở prefix dài hơn (`max` thay cho `min`) thì run `rejects_private_cidr_covering_public` fail; tắt luật "nằm trong VPC" của private thì `rejects_private_cidr_outside_vpc` fail; bỏ phần địa chỉ mạng của public thì `rejects_public_cidr_with_host_bits` fail; dùng lại `cidrhost` cho private thì `rejects_ipv6_private_cidr` fail.
+
+`modules/network/outputs.tf`: các list output dựng theo thứ tự `azs` (hoặc `local.nat_azs` với `nat_gateway_ids`), vì map không giữ thứ tự. Auto Scaling Group ở Task 9 sẽ nhận `private_subnet_ids`. `public_subnet_cidr_blocks` và `private_subnet_cidr_blocks` đọc `cidr_block` từ chính resource subnet. Test của root chỉ đọc được output của module con, không đọc được resource bên trong nó, nên cần 2 output này để test ở `envs/dev` thấy CIDR mà subnet thật sự nhận (QA R4-01). Run `cidr_block_outputs_follow_azs_order` đảo thứ tự AZ để chứng minh 2 output này theo thứ tự `azs`: agent thử dựng output từ map (`values(...)`) thì run này fail.
 
 `envs/dev`: hai biến mới không có default; giá trị nằm trong `terraform.tfvars`. Prod ở Task 11 chỉ cần `terraform.tfvars` khác (`single_nat_gateway = false`, CIDR `10.20.x.x`), các file `.tf` giữ nguyên.
 
 `modules/network/tests/network.tftest.hcl`: các run cấu hình đúng dùng `command = apply` để mock provider sinh ID, nhờ đó test so được "route trỏ tới đúng NAT" hay "endpoint gắn đúng route table". Run `single_nat` không đặt `single_nat_gateway`, nên nó kiểm luôn giá trị mặc định. Run `nat_per_az` đặt `false`. Cả hai run kiểm mọi NAT có `connectivity_type == "public"`. Assert này được viết trước và fail khi code chưa có dòng `connectivity_type`: mock provider chỉ sinh giá trị giả cho thuộc tính computed ([tài liệu Terraform](https://developer.hashicorp.com/terraform/language/tests/mocking)), và kết quả chạy test cho thấy `connectivity_type` không được đặt thì có giá trị `null`. Vì vậy test với mock không thấy giá trị mặc định của provider, chỉ thấy giá trị ghi trong code. Agent đã thử phá 3 chỗ và thấy test bắt được: route luôn trỏ NAT của `azs[0]` (run `nat_per_az` fail), endpoint chỉ gắn 1 route table (run `s3_endpoint` fail), private subnet tự cấp IP public (run `private_subnets` fail).
 
-`envs/dev/tests/dev.tftest.hcl`: test chỉ plan, nên ID là unknown; test kiểm số phần tử (2 private subnet, 1 NAT) và giá trị đọc từ `terraform.tfvars`.
+`envs/dev/tests/dev.tftest.hcl`: test chỉ plan, nên ID là unknown; test kiểm số phần tử (2 private subnet, 1 NAT), giá trị đọc từ `terraform.tfvars`, và CIDR mà các subnet trong module nhận, qua `module.network.public_subnet_cidr_blocks` và `module.network.private_subnet_cidr_blocks`. Agent thử đổi chỗ `public_subnet_cidrs` và `private_subnet_cidrs` trong `envs/dev/main.tf`: 2 assert mới fail, còn các assert đọc `var.*` vẫn pass, vì giá trị trong `terraform.tfvars` vẫn đúng.
 
 ## Câu hỏi phỏng vấn
 
