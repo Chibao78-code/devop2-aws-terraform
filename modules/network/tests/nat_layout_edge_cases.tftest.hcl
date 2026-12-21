@@ -177,6 +177,32 @@ run "three_azs_nat_per_az" {
   }
 }
 
+# With one NAT gateway per AZ every resource is keyed by AZ, so listing the AZs
+# in another order replaces nothing, and nat_gateway_ids follows the new order.
+run "reordered_azs_nat_per_az" {
+  command = apply
+
+  variables {
+    azs                  = ["ap-southeast-1c", "ap-southeast-1b", "ap-southeast-1a"]
+    public_subnet_cidrs  = ["10.10.2.0/24", "10.10.1.0/24", "10.10.0.0/24"]
+    private_subnet_cidrs = ["10.10.12.0/24", "10.10.11.0/24", "10.10.10.0/24"]
+    single_nat_gateway   = false
+  }
+
+  assert {
+    condition     = tolist(output.nat_gateway_ids) == tolist(reverse(run.three_azs_nat_per_az.nat_gateway_ids))
+    error_message = "With one NAT gateway per AZ, reordering azs must keep every NAT gateway (same IDs), and nat_gateway_ids must follow the new order of azs."
+  }
+
+  assert {
+    condition = alltrue([
+      for az in ["ap-southeast-1a", "ap-southeast-1b", "ap-southeast-1c"] :
+      aws_route.private[az].nat_gateway_id == aws_nat_gateway.this[az].id
+    ])
+    error_message = "Each private route table must still use the NAT gateway in its own AZ."
+  }
+}
+
 # The mock above pins the Region to ap-southeast-1, the same Region that
 # network.tftest.hcl expects, so a hard-coded Region would also pass there.
 # This run reads another Region.
