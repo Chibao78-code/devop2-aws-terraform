@@ -211,12 +211,14 @@ test('drift.yml is ASCII only, uses LF line endings and holds no account ID', ()
   assert.equal(/arn:aws:iam::/.test(text), false, 'the role ARN comes from a repository variable');
 });
 
-test('the only triggers are a daily schedule at 01:00 UTC and a manual run without inputs', () => {
+test('the only triggers are a daily schedule at 01:17 UTC and a manual run without inputs', () => {
   const all = lines();
   const keys = childLines(all, 'on:').map((line) => line.trim());
+  // Minute 17, not 0: GitHub names the start of every hour as a high-load
+  // time, when scheduled runs can be delayed and queued jobs dropped.
   assert.deepEqual(keys, [
     'schedule:',
-    '- cron: "0 1 * * *"',
+    '- cron: "17 1 * * *"',
     'workflow_dispatch:',
   ]);
   assert.equal(all.some((line) => /^ {2}(push|pull_request|pull_request_target|workflow_run|issue_comment|issues|repository_dispatch|workflow_call):/.test(line)), false,
@@ -455,7 +457,7 @@ test('an open issue with exactly the title "Drift detected: <env>" gets a commen
   assert.match(list, /--limit 1000/, 'read enough open issues to find the title');
   assert.match(list, /--json number,title/);
   assert.match(list, /--jq "map\(select\(\.title == \\"\$\{issue_title\}\\"\)\) \| \.\[0\]\.number \/\/ empty"/,
-    'the search also finds longer titles, so jq keeps only the exact title');
+    'the list holds every open title, so jq keeps only the exact title');
 
   const decision = all.findIndex((l) => l === 'if [ -n "${issue_number}" ]; then');
   const otherwise = all.findIndex((l, i) => i > decision && l === 'else');

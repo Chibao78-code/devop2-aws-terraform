@@ -16,9 +16,13 @@
 #   <prefix>:ref:refs/heads/main, one of the two subjects that devop2-ci-plan
 #   trusts (docs/adr/0005-github-oidc-for-ci.md). A manual run on another
 #   branch is skipped by the job condition.
-# - GitHub runs schedules in UTC and may start them late when load is high.
-#   In a public repository it disables a scheduled workflow after 60 days
-#   without repository activity.
+# - GitHub runs schedules in UTC. It names the start of every hour as a
+#   high-load time: a scheduled run can then start late, and under enough
+#   load some queued jobs are dropped (GitHub docs, Events that trigger
+#   workflows, "schedule"). The cron therefore runs at minute 17, not at
+#   minute 0. A dropped run shows no failure: it simply does not appear in
+#   the list of runs. In a public repository GitHub disables a scheduled
+#   workflow after 60 days without repository activity.
 # - A plan finds changes only on resources and attributes that Terraform
 #   manages. It also shows code on main that is not deployed yet, for example
 #   a newer Amazon Linux AMI; the runbook tells the two cases apart.
@@ -31,7 +35,7 @@ name: Drift detection
 
 on:
   schedule:
-    - cron: "0 1 * * *"
+    - cron: "17 1 * * *"
   # No inputs: a manual run does the same as the scheduled one. Only accounts
   # with write access can start it.
   workflow_dispatch:
@@ -141,8 +145,8 @@ jobs:
       #
       # On drift the job stays green on purpose: a difference is a finding for
       # a person to review, and the issue of the next step is the alert. Only
-      # an error (exit code 1) makes the job red, so a red scheduled run
-      # always means the check itself is broken.
+      # a failure of the check itself, such as plan exit code 1, makes the job
+      # red, so a red scheduled run always means the check is broken.
       - name: terraform plan
         id: plan
         if: steps.state.outputs.deployed == 'true'
