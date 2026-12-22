@@ -48,6 +48,14 @@ mock_provider "aws" {
 # Added in Task 7: the root reads the artifacts bucket name from an SSM
 # parameter. A fixed, valid bucket name instead of a random mock string, so
 # this check does not depend on how the mock builds strings.
+# The monitoring module (Task 12) checks that it gets an SNS topic ARN.
+override_data {
+  target = data.aws_sns_topic.alerts
+  values = {
+    arn = "arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"
+  }
+}
+
 override_data {
   target = data.aws_ssm_parameter.artifacts_bucket
   values = {

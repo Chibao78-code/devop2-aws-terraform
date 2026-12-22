@@ -72,3 +72,8 @@ output "asg_name" {
   description = "Name of the Auto Scaling Group of the app instances, devop2-<env>-app."
   value       = module.compute.asg_name
 }
+
+output "alarm_names" {
+  description = "Names of the four CloudWatch alarms, keyed by unhealthy_hosts, target_5xx, elb_5xx and cpu_high. They notify the SNS topic devop2-alerts."
+  value       = module.monitoring.alarm_names
+}

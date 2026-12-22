@@ -49,6 +49,15 @@ mock_provider "aws" {
   }
 }
 
+# The alarms notify the topic that bootstrap/ creates (Task 12). Its ARN
+# contains the account ID, so the root reads it by name.
+override_data {
+  target = data.aws_sns_topic.alerts
+  values = {
+    arn = "arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"
+  }
+}
+
 # The release and the instance role read the artifacts bucket name from the
 # parameter that bootstrap/ creates.
 override_data {
@@ -228,5 +237,39 @@ run "prod_names_and_tags" {
       module.compute.instance_tags["Name"] == "devop2-prod-app"
     )
     error_message = "The instances of prod must get Environment = prod and Name = devop2-prod-app."
+  }
+}
+
+# Task 12: the four alarms of prod, on the prod load balancer and group, all
+# notifying the shared topic devop2-alerts.
+run "prod_alarms" {
+  command = apply
+
+  assert {
+    condition = output.alarm_names == {
+      unhealthy_hosts = "devop2-prod-unhealthy-hosts"
+      target_5xx      = "devop2-prod-target-5xx"
+      elb_5xx         = "devop2-prod-elb-5xx"
+      cpu_high        = "devop2-prod-cpu-high"
+    }
+    error_message = "The four alarm names of prod must start with devop2-prod-."
+  }
+
+  assert {
+    condition = alltrue([
+      for a in module.monitoring.alarms :
+      a.alarm_actions == toset(["arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"]) &&
+      a.ok_actions == toset(["arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"])
+    ])
+    error_message = "Every alarm of prod must send ALARM and OK to devop2-alerts."
+  }
+
+  assert {
+    condition = (
+      module.monitoring.alarms["elb_5xx"].dimensions["LoadBalancer"] == "app/devop2-prod-alb/0123456789abcdef" &&
+      module.monitoring.alarms["unhealthy_hosts"].dimensions["TargetGroup"] == "targetgroup/devop2-prod-app/fedcba9876543210" &&
+      module.monitoring.alarms["cpu_high"].dimensions["AutoScalingGroupName"] == "devop2-prod-app"
+    )
+    error_message = "The alarms of prod must watch the prod load balancer, target group and group."
   }
 }

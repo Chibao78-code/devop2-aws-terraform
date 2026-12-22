@@ -1,8 +1,9 @@
 # Environment root: it only calls modules, plus data sources that read what
-# bootstrap/ and AWS publish in SSM Parameter Store. envs/dev and envs/prod
-# use these same files: every difference between the environments lives in
-# terraform.tfvars, plus the backend key in terraform.tf. scripts/check.ps1
-# fails when the top-level .tf files of the two folders differ.
+# bootstrap/ and AWS publish (SSM parameters and the alert topic). envs/dev
+# and envs/prod use these same files: every difference between the
+# environments lives in terraform.tfvars, plus the backend key in
+# terraform.tf. scripts/check.ps1 fails when the top-level .tf files of the
+# two folders differ.
 
 locals {
   # Resource names follow devop2-<env>-<component>, for example devop2-dev-vpc
@@ -110,4 +111,23 @@ module "compute" {
   app_version             = module.release.artifact_version
   app_port                = var.app_port
   tags                    = local.tags
+}
+
+# The alert topic is created by bootstrap/, with its KMS key and the email
+# subscription. Its ARN contains the account ID, so it is found by name and
+# never written into terraform.tfvars.
+data "aws_sns_topic" "alerts" {
+  name = "devop2-alerts"
+}
+
+# Four alarms on the load balancer, the target group and the instances. Each
+# one emails the team through the topic on ALARM and again on OK.
+module "monitoring" {
+  source = "../../modules/monitoring"
+
+  name_prefix             = local.name_prefix
+  alarm_topic_arn         = data.aws_sns_topic.alerts.arn
+  alb_arn_suffix          = module.alb.alb_arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffix
+  asg_name                = module.compute.asg_name
 }
