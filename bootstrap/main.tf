@@ -681,7 +681,8 @@ resource "aws_iam_role_policy" "ci_apply_state" {
 #
 # Action names and resource types from the Service Authorization Reference
 # for Amazon S3, AWS KMS, Amazon SNS, AWS Systems Manager, AWS Budget Service,
-# AWS Cost Explorer Service and IAM (read 2026-12-22). Every ARN comes from a
+# AWS Cost Explorer Service and IAM, and the AWS Billing User Guide for
+# aws-portal (read 2026-12-22). Every ARN comes from a
 # resource of this root.
 resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
   for_each = local.ci_apply_environments
@@ -839,10 +840,19 @@ resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
       {
         # bootstrap/ activates the cost allocation tags. Cost Explorer lists
         # no resource type for UpdateCostAllocationTagsStatus, so the Deny
-        # names "*".
-        Sid      = "DenyCostAllocationTagChanges"
-        Effect   = "Deny"
-        Action   = ["ce:UpdateCostAllocationTagsStatus"]
+        # names "*". Its table of API operations lists two IAM actions for
+        # this call: ce:UpdateCostAllocationTagsStatus and the older billing
+        # action aws-portal:ModifyBilling, which the Billing User Guide maps
+        # to the newer actions (aws-portal reached the end of standard
+        # support in July 2023). Both are denied, so the Deny also holds in
+        # an account that still evaluates the older action. No deployment
+        # changes a billing setting.
+        Sid    = "DenyCostAllocationTagChanges"
+        Effect = "Deny"
+        Action = [
+          "aws-portal:ModifyBilling",
+          "ce:UpdateCostAllocationTagsStatus",
+        ]
         Resource = ["*"]
       },
     ]

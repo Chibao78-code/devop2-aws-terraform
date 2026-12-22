@@ -684,7 +684,10 @@ run "protect_bootstrap_holds_only_plain_deny_statements" {
   # One statement per group: the buckets, the alert key, the alert topic, the
   # parameter, the budget, the CI roles, the OIDC provider, the account-level
   # S3 Block Public Access and the cost allocation tags. Each one names the
-  # actions of one service.
+  # actions of one service, except the cost allocation tags: the one API
+  # operation UpdateCostAllocationTagsStatus is authorized by two IAM actions,
+  # ce:UpdateCostAllocationTagsStatus and the older billing action
+  # aws-portal:ModifyBilling, so both stay in one statement.
   assert {
     condition     = length(jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement) == 9
     error_message = "protect-bootstrap must have one statement for each of the nine groups of bootstrap resources and account settings."
@@ -693,9 +696,10 @@ run "protect_bootstrap_holds_only_plain_deny_statements" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement :
-      length(distinct([for a in flatten([s.Action]) : split(":", a)[0]])) == 1
+      length(distinct([for a in flatten([s.Action]) : split(":", a)[0]])) == 1 ||
+      toset(flatten([s.Action])) == toset(["ce:UpdateCostAllocationTagsStatus", "aws-portal:ModifyBilling"])
     ])
-    error_message = "Each statement of protect-bootstrap must name the actions of one service."
+    error_message = "Each statement of protect-bootstrap must name the actions of one service; only the cost allocation tag statement names ce:UpdateCostAllocationTagsStatus together with aws-portal:ModifyBilling."
   }
 
   # "*" only where the Service Authorization Reference lists no resource
@@ -709,10 +713,11 @@ run "protect_bootstrap_holds_only_plain_deny_statements" {
         length(setsubtract(toset(flatten([s.Action])), toset([
           "s3:PutAccountPublicAccessBlock",
           "ce:UpdateCostAllocationTagsStatus",
+          "aws-portal:ModifyBilling",
         ]))) == 0
       )
     ])
-    error_message = "Only the account-level actions s3:PutAccountPublicAccessBlock and ce:UpdateCostAllocationTagsStatus may be denied on \"*\", in statements of their own; every other statement names bootstrap resources."
+    error_message = "Only the account-level actions s3:PutAccountPublicAccessBlock, ce:UpdateCostAllocationTagsStatus and aws-portal:ModifyBilling may be denied on \"*\", in statements of their own; every other statement names bootstrap resources."
   }
 }
 
@@ -994,8 +999,9 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
 
   # The app role and its instance profile, which a deployment creates and
   # changes, stay outside every resource of the IAM statements of
-  # protect-bootstrap. The account-level statements on "*" name S3 and Cost
-  # Explorer actions only, which IAM never evaluates on a role.
+  # protect-bootstrap. The account-level statements on "*" name S3, Cost
+  # Explorer and billing console actions only, which IAM never evaluates on a
+  # role.
   assert {
     condition = alltrue(flatten([
       for env in ["dev", "prod"] : [
@@ -1031,7 +1037,13 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
 # separate delete action exists) and the activation of cost allocation tags,
 # which bootstrap/ manages (Service Authorization Reference for AWS Cost
 # Explorer Service: UpdateCostAllocationTagsStatus lists no resource type).
-# Both were read 2026-12-22.
+# The table of API operations of that reference lists two IAM actions for
+# UpdateCostAllocationTagsStatus: ce:UpdateCostAllocationTagsStatus and
+# aws-portal:ModifyBilling. The Billing User Guide says the aws-portal
+# actions reached the end of standard support in July 2023 and maps
+# aws-portal:ModifyBilling to the newer actions, among them
+# ce:UpdateCostAllocationTagsStatus. The Deny names both, so it holds in an
+# account that still evaluates the older action. All were read 2026-12-22.
 run "protect_bootstrap_denies_the_account_level_settings" {
   command = apply
 
@@ -1053,25 +1065,26 @@ run "protect_bootstrap_denies_the_account_level_settings" {
       length([
         for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
         if tolist(flatten([s.Resource])) == tolist(["*"]) &&
-        toset(flatten([s.Action])) == toset(["ce:UpdateCostAllocationTagsStatus"])
+        toset(flatten([s.Action])) == toset(["ce:UpdateCostAllocationTagsStatus", "aws-portal:ModifyBilling"])
       ]) == 1
     ])
-    error_message = "protect-bootstrap must deny ce:UpdateCostAllocationTagsStatus on \"*\" in a statement of its own."
+    error_message = "protect-bootstrap must deny ce:UpdateCostAllocationTagsStatus and aws-portal:ModifyBilling on \"*\" in a statement of their own."
   }
 
   # The Deny on "*" must not reach the bucket-level public access block of a
-  # bucket that an environment might create later, or any object action.
+  # bucket that an environment might create later, any object action, or a
+  # read of Cost Explorer or of the billing console.
   assert {
     condition = alltrue(flatten([
       for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement : [
         for a in flatten([s.Action]) : [
-          for needed in ["s3:PutBucketPublicAccessBlock", "s3:PutObject", "s3:GetObject", "s3:ListBucket", "ce:GetCostAndUsage"] :
+          for needed in ["s3:PutBucketPublicAccessBlock", "s3:PutObject", "s3:GetObject", "s3:ListBucket", "ce:GetCostAndUsage", "aws-portal:ViewBilling"] :
           !can(regex(format("^%s$", replace(a, "*", ".*")), needed))
         ]
       ]
       if contains(flatten([s.Resource]), "*")
     ]))
-    error_message = "The account-level Deny statements must not match a bucket-level or object action, or a Cost Explorer read."
+    error_message = "The account-level Deny statements must not match a bucket-level or object action, a Cost Explorer read or a billing console read."
   }
 }
 
