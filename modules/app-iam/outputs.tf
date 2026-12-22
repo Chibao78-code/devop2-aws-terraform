@@ -1,0 +1,24 @@
+output "role_name" {
+  description = "Name of the IAM role of the app instances, <name_prefix>-app."
+  value       = aws_iam_role.this.name
+}
+
+output "role_arn" {
+  description = "ARN of the IAM role of the app instances. It contains the account ID, so do not commit or print it unmasked."
+  value       = aws_iam_role.this.arn
+}
+
+output "instance_profile_name" {
+  description = "Name of the instance profile that holds the role, <name_prefix>-app. The launch template refers to it (Task 9)."
+  value       = aws_iam_instance_profile.this.name
+}
+
+output "instance_profile_arn" {
+  description = "ARN of the instance profile. It contains the account ID, so do not commit or print it unmasked."
+  value       = aws_iam_instance_profile.this.arn
+}
+
+output "artifacts_read_arn" {
+  description = "Resource of the only statement of the inline policy: arn:<partition>:s3:::<bucket>/app/<environment>/*. Root module tests read it to check which bucket and prefix reach the module."
+  value       = local.artifacts_read_arn
+}
