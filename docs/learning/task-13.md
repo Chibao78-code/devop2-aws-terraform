@@ -162,6 +162,25 @@ Không có cách chạy thật một token "sai" trong task này: muốn có tok
 | Token có audience khác `sts.amazonaws.com` | | Từ chối: điều kiện `aud` |
 | PR từ fork | GitHub không cấp OIDC token cho run từ fork, vì run đó không có quyền ghi (`id-token: write`) | Job bị bỏ qua |
 
+### Bước 6. Xem trong CloudTrail lần role được assume
+
+ADR 0005 ghi CloudTrail lưu mỗi lần gọi `AssumeRoleWithWebIdentity`, nhưng trường nào chứa claim của token thì cần kiểm chứng ở sự kiện đầu tiên. Bước này kiểm điều đó. Làm sau khi 2 job `plan` đầu tiên xanh (bước 3). Mọi lệnh ở đây chỉ đọc.
+
+1. Trên trang run của PR, ghi giờ bắt đầu của job `plan (dev)` và `plan (prod)`, kèm múi giờ. Mỗi job gọi `AssumeRoleWithWebIdentity` một lần, nên một run có 2 sự kiện.
+2. Console: **CloudTrail**, **Event history**, Region `ap-southeast-1` (Region của bước **Configure AWS credentials**; sự kiện có hiện ở Region này không: cần kiểm chứng), **Lookup attributes** = **Event name**, giá trị `AssumeRoleWithWebIdentity`, khoảng thời gian quanh giờ của run. Event history giữ sự kiện quản lý 90 ngày, không cần trail, miễn phí. Hoặc lệnh chỉ đọc:
+
+   ```powershell
+   aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-items 10 --query "Events[].[EventTime,EventName,Username]" --output table
+   ```
+
+   Tùy chọn của lệnh theo tài liệu AWS CLI của `lookup-events` (tra ngày 2026-12-22). Mong đợi: 2 dòng có giờ khớp với giờ của 2 job.
+3. Mở từng sự kiện trên console, xem bản ghi (event record), rồi điền bảng trong `docs/evidence/task-13.md`, mục "CloudTrail: the role assumption of a plan run":
+   - `eventTime`, và job nào (`plan (dev)` hay `plan (prod)`) gọi;
+   - tên role trong `requestParameters.roleArn` (chỉ ghi tên, mong đợi `devop2-ci-plan`) và `requestParameters.roleSessionName`;
+   - **`sub` của token**: ví dụ `AssumeRoleWithWebIdentity` trong IAM User Guide, mục "Logging IAM and AWS STS API calls with AWS CloudTrail", đặt nó ở `responseElements.subjectFromWebIdentityToken`, có thể cả ở `userIdentity.userName`. Sự kiện của GitHub có đúng các trường đó không thì cần kiểm chứng: ghi tên trường bạn thật sự thấy. Mong đợi giá trị `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:pull_request`;
+   - audience (`responseElements.audience`, mong đợi `sts.amazonaws.com`), host của OIDC provider và `additionalEventData.identityProviderConnectionVerificationMethod`.
+4. Trước khi dán bất cứ gì từ sự kiện: che account ID 12 chữ số ở mọi chỗ (`recipientAccountId`, `resources`, mọi ARN, `principalId`), và cắt bỏ cả khối `credentials` trong `responseElements` (access key ID và session token). Credential này hết hạn sau tối đa 1 giờ, nhưng đừng bao giờ dán nó.
+
 ## Khái niệm chính
 
 **OIDC token là gì.** OpenID Connect là chuẩn để một bên (identity provider) chứng nhận "đây là ai" bằng một token có chữ ký (JWT). Mỗi job GitHub Actions có quyền `id-token: write` xin được một token như vậy, ký bởi `https://token.actions.githubusercontent.com`. Trong token có các **claim**: repo nào, branch nào, sự kiện gì, environment nào. Token sống vài phút và chỉ dùng cho job đó.
@@ -257,3 +276,4 @@ Dán vào chat (và vào `docs/evidence/task-13.md`), nhớ che account ID:
 - Link PR của Task 13; dòng `Plan:` trong summary của `plan (dev)` và `plan (prod)`; xác nhận tìm account ID trong summary và log là "not found".
 - Link PR demo lỗi `terraform fmt`, ảnh ô merge bị chặn.
 - Ảnh tab **Trust relationships** của `devop2-ci-plan`, đã che account ID.
+- Sự kiện `AssumeRoleWithWebIdentity` của một run plan (bước 6): giờ, tên trường thật sự chứa `sub` và giá trị của nó, đã che account ID và bỏ khối `credentials`.
