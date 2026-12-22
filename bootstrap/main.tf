@@ -675,11 +675,14 @@ resource "aws_iam_role_policy" "ci_apply_state" {
 # and the boundary through data sources. These Deny statements win over every
 # Allow, so a deployment role cannot weaken the state and artifacts buckets,
 # silence the alerts, point the environments at another bucket, remove the
-# budget or change the CI roles and their OIDC provider.
+# budget or change the CI roles and their OIDC provider. Two more statements
+# deny account-level settings that no deployment needs: the S3 Block Public
+# Access of the account and the activation of cost allocation tags.
 #
 # Action names and resource types from the Service Authorization Reference
-# for Amazon S3, AWS KMS, Amazon SNS, AWS Systems Manager, AWS Budget Service
-# and IAM (read 2026-12-22). Every ARN comes from a resource of this root.
+# for Amazon S3, AWS KMS, Amazon SNS, AWS Systems Manager, AWS Budget Service,
+# AWS Cost Explorer Service and IAM (read 2026-12-22). Every ARN comes from a
+# resource of this root.
 resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
   for_each = local.ci_apply_environments
 
@@ -715,13 +718,19 @@ resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
       },
       {
         # DeleteAlias and UpdateAlias are checked on the alias and on the key.
+        # A grant lets another principal use the key without a change to the
+        # key policy; CreateGrant, RetireGrant and RevokeGrant have the
+        # resource type key.
         Sid    = "DenyAlertKeyChanges"
         Effect = "Deny"
         Action = [
+          "kms:CreateGrant",
           "kms:DeleteAlias",
           "kms:DisableKey",
           "kms:DisableKeyRotation",
           "kms:PutKeyPolicy",
+          "kms:RetireGrant",
+          "kms:RevokeGrant",
           "kms:ScheduleKeyDeletion",
           "kms:UpdateAlias",
         ]
@@ -797,6 +806,10 @@ resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
         Resource = ["${local.iam_arn_prefix}:role/devop2-ci-*"]
       },
       {
+        # Every write with the resource type oidc-provider, except the create
+        # action. UpdateOpenIDConnectProvider changes the Identity Center
+        # settings of the provider; PowerUserAccess leaves out iam:*, so this
+        # holds against a policy attached later.
         Sid    = "DenyOidcProviderChanges"
         Effect = "Deny"
         Action = [
@@ -805,9 +818,32 @@ resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
           "iam:RemoveClientIDFromOpenIDConnectProvider",
           "iam:TagOpenIDConnectProvider",
           "iam:UntagOpenIDConnectProvider",
+          "iam:UpdateOpenIDConnectProvider",
           "iam:UpdateOpenIDConnectProviderThumbprint",
         ]
         Resource = [aws_iam_openid_connect_provider.github.arn]
+      },
+      {
+        # Account operations of S3 have no resource type, so "*" is the only
+        # resource that matches. The account-level DeletePublicAccessBlock
+        # also needs s3:PutAccountPublicAccessBlock; S3 has no separate
+        # delete action (S3 User Guide, "Required permissions for Amazon S3
+        # API operations", account operations). The bucket-level setting is
+        # s3:PutBucketPublicAccessBlock and stays allowed for buckets that
+        # bootstrap/ does not own.
+        Sid      = "DenyAccountPublicAccessBlockChanges"
+        Effect   = "Deny"
+        Action   = ["s3:PutAccountPublicAccessBlock"]
+        Resource = ["*"]
+      },
+      {
+        # bootstrap/ activates the cost allocation tags. Cost Explorer lists
+        # no resource type for UpdateCostAllocationTagsStatus, so the Deny
+        # names "*".
+        Sid      = "DenyCostAllocationTagChanges"
+        Effect   = "Deny"
+        Action   = ["ce:UpdateCostAllocationTagsStatus"]
+        Resource = ["*"]
       },
     ]
   })

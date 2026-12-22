@@ -682,19 +682,37 @@ run "protect_bootstrap_holds_only_plain_deny_statements" {
   }
 
   # One statement per group: the buckets, the alert key, the alert topic, the
-  # parameter, the budget, the CI roles and the OIDC provider. Each one names
-  # the actions of one service and no "*" resource.
+  # parameter, the budget, the CI roles, the OIDC provider, the account-level
+  # S3 Block Public Access and the cost allocation tags. Each one names the
+  # actions of one service.
   assert {
-    condition     = length(jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement) == 7
-    error_message = "protect-bootstrap must have one statement for each of the seven groups of bootstrap resources."
+    condition     = length(jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement) == 9
+    error_message = "protect-bootstrap must have one statement for each of the nine groups of bootstrap resources and account settings."
   }
 
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement :
-      length(distinct([for a in flatten([s.Action]) : split(":", a)[0]])) == 1 && !contains(flatten([s.Resource]), "*")
+      length(distinct([for a in flatten([s.Action]) : split(":", a)[0]])) == 1
     ])
-    error_message = "Each statement of protect-bootstrap must name the actions of one service, on named resources only."
+    error_message = "Each statement of protect-bootstrap must name the actions of one service."
+  }
+
+  # "*" only where the Service Authorization Reference lists no resource
+  # type for the action: then "*" is the only resource that matches it. Every
+  # other statement names resources of this root.
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement :
+      !contains(flatten([s.Resource]), "*") || (
+        tolist(flatten([s.Resource])) == tolist(["*"]) &&
+        length(setsubtract(toset(flatten([s.Action])), toset([
+          "s3:PutAccountPublicAccessBlock",
+          "ce:UpdateCostAllocationTagsStatus",
+        ]))) == 0
+      )
+    ])
+    error_message = "Only the account-level actions s3:PutAccountPublicAccessBlock and ce:UpdateCostAllocationTagsStatus may be denied on \"*\", in statements of their own; every other statement names bootstrap resources."
   }
 }
 
@@ -821,7 +839,9 @@ run "protect_bootstrap_denies_changes_to_the_alerts_the_parameter_and_the_budget
   command = apply
 
   # kms:DeleteAlias and kms:UpdateAlias are checked on the alias and on the
-  # key (Service Authorization Reference for AWS KMS).
+  # key (Service Authorization Reference for AWS KMS). A grant gives another
+  # principal use of the key without the key policy, so CreateGrant,
+  # RetireGrant and RevokeGrant (resource type key) are denied too.
   assert {
     condition = alltrue([
       for env in ["dev", "prod"] :
@@ -835,10 +855,13 @@ run "protect_bootstrap_denies_changes_to_the_alerts_the_parameter_and_the_budget
           "kms:DeleteAlias",
           "kms:UpdateAlias",
           "kms:DisableKeyRotation",
+          "kms:CreateGrant",
+          "kms:RetireGrant",
+          "kms:RevokeGrant",
         ]), toset(flatten([s.Action])))) == 0
       ]) == 1
     ])
-    error_message = "protect-bootstrap must deny kms:ScheduleKeyDeletion, kms:DisableKey, kms:PutKeyPolicy, kms:DeleteAlias, kms:UpdateAlias and kms:DisableKeyRotation on the alert key and its alias."
+    error_message = "protect-bootstrap must deny kms:ScheduleKeyDeletion, kms:DisableKey, kms:PutKeyPolicy, kms:DeleteAlias, kms:UpdateAlias, kms:DisableKeyRotation, kms:CreateGrant, kms:RetireGrant and kms:RevokeGrant on the alert key and its alias."
   }
 
   assert {
@@ -928,6 +951,9 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
     error_message = "protect-bootstrap must deny every IAM write on role/devop2-ci-*: create, delete, update, trust, inline and managed policies, boundary, tags and PassRole."
   }
 
+  # Every write action with the resource type oidc-provider in the Service
+  # Authorization Reference for IAM, except the create action, which takes
+  # no existing provider.
   assert {
     condition = alltrue([
       for env in ["dev", "prod"] :
@@ -936,6 +962,7 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
         if tolist(flatten([s.Resource])) == tolist([aws_iam_openid_connect_provider.github.arn]) &&
         length(setsubtract(toset([
           "iam:DeleteOpenIDConnectProvider",
+          "iam:UpdateOpenIDConnectProvider",
           "iam:UpdateOpenIDConnectProviderThumbprint",
           "iam:AddClientIDToOpenIDConnectProvider",
           "iam:RemoveClientIDFromOpenIDConnectProvider",
@@ -944,7 +971,7 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
         ]), toset(flatten([s.Action])))) == 0
       ]) == 1
     ])
-    error_message = "protect-bootstrap must deny deleting and changing the GitHub OIDC provider."
+    error_message = "protect-bootstrap must deny deleting and changing the GitHub OIDC provider, iam:UpdateOpenIDConnectProvider included."
   }
 
   # The role pattern covers the three CI roles, including the role itself.
@@ -966,7 +993,9 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
   }
 
   # The app role and its instance profile, which a deployment creates and
-  # changes, stay outside every resource of protect-bootstrap.
+  # changes, stay outside every resource of the IAM statements of
+  # protect-bootstrap. The account-level statements on "*" name S3 and Cost
+  # Explorer actions only, which IAM never evaluates on a role.
   assert {
     condition = alltrue(flatten([
       for env in ["dev", "prod"] : [
@@ -979,9 +1008,70 @@ run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
             !can(regex(format("^%s$", replace(replace(r, ".", "\\."), "*", ".*")), target))
           ]
         ]
+        if anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])
       ]
     ]))
     error_message = "protect-bootstrap must not cover the app role or the instance profile of an environment."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement :
+      !contains(flatten([s.Resource]), "*")
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])
+    ])
+    error_message = "No IAM statement of protect-bootstrap may use the resource \"*\"."
+  }
+}
+
+# Account-level settings have no resource type: the account-level S3 Block
+# Public Access (S3 User Guide, "Required permissions for Amazon S3 API
+# operations", account operations: the Resource must be "*"; the account
+# DeletePublicAccessBlock also needs s3:PutAccountPublicAccessBlock, and no
+# separate delete action exists) and the activation of cost allocation tags,
+# which bootstrap/ manages (Service Authorization Reference for AWS Cost
+# Explorer Service: UpdateCostAllocationTagsStatus lists no resource type).
+# Both were read 2026-12-22.
+run "protect_bootstrap_denies_the_account_level_settings" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist(["*"]) &&
+        toset(flatten([s.Action])) == toset(["s3:PutAccountPublicAccessBlock"])
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny s3:PutAccountPublicAccessBlock on \"*\" in a statement of its own."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist(["*"]) &&
+        toset(flatten([s.Action])) == toset(["ce:UpdateCostAllocationTagsStatus"])
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny ce:UpdateCostAllocationTagsStatus on \"*\" in a statement of its own."
+  }
+
+  # The Deny on "*" must not reach the bucket-level public access block of a
+  # bucket that an environment might create later, or any object action.
+  assert {
+    condition = alltrue(flatten([
+      for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement : [
+        for a in flatten([s.Action]) : [
+          for needed in ["s3:PutBucketPublicAccessBlock", "s3:PutObject", "s3:GetObject", "s3:ListBucket", "ce:GetCostAndUsage"] :
+          !can(regex(format("^%s$", replace(a, "*", ".*")), needed))
+        ]
+      ]
+      if contains(flatten([s.Resource]), "*")
+    ]))
+    error_message = "The account-level Deny statements must not match a bucket-level or object action, or a Cost Explorer read."
   }
 }
 
