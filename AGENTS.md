@@ -8,7 +8,7 @@ Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng
 
 ## 1. Dự án và phạm vi
 
-- **Dự án:** dựng môi trường AWS kiểu production bằng Terraform cho một công ty thương mại điện tử nhỏ (bối cảnh giả định): VPC trải 2 AZ, ALB, Auto Scaling Group EC2 trong private subnet, IAM và security group quyền tối thiểu, remote state có khóa, module dùng chung cho `dev` và `prod`, CI/CD bằng GitHub Actions (`README.md`). Kế hoạch có 17 task (`docs/plan.md`, mục 4). Phần việc agent tự làm được của Task 2–5 được theo dõi trong `docs/tasks.md`.
+- **Dự án:** dựng môi trường AWS kiểu production bằng Terraform cho một công ty thương mại điện tử nhỏ (bối cảnh giả định): VPC trải 2 AZ, ALB, Auto Scaling Group EC2 trong private subnet, IAM và security group quyền tối thiểu, remote state có khóa, module dùng chung cho `dev` và `prod`, CI/CD bằng GitHub Actions (`README.md`). Kế hoạch có 17 task (`docs/plan.md`, mục 4). Phần việc agent tự làm được của Task 2–16 được theo dõi trong `docs/tasks.md`.
 - **Người dùng:** chủ dự án, biết AWS cơ bản (EC2, S3, DynamoDB), mới với Terraform, làm dự án để học và làm portfolio DevOps (`docs/plan.md`, mục 1). Giải thích kỹ khái niệm Terraform và AWS.
 - **Ngôn ngữ:** chat và `docs/learning/` viết tiếng Việt. Code, comment trong code, README, ADR, runbook và evidence viết tiếng Anh (`docs/plan.md:6`).
 - **Stack:**
