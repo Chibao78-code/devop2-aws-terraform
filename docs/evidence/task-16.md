@@ -22,17 +22,17 @@ The step is `markdown links` in `scripts/check.ps1`, function `Get-BrokenMarkdow
 
 - It takes the list of tracked files from `git ls-files` and checks every tracked `.md` file in the repository. A file that Git ignores is not checked. A link to an ignored or untracked file fails, because that file does not exist on GitHub or in CI.
 - It skips URLs (any target that starts with a scheme, such as `https:` or `mailto:`), in-page anchors (`#...`), targets that contain `<` (template placeholders such as `<link>`), fenced code blocks and inline code.
-- It removes the `#anchor` part before it resolves the path. Anchors are not checked.
-- It resolves the path relative to the file. A link to a folder passes when Git tracks at least one file in that folder.
+- It removes the `#anchor` and `?query` parts and decodes `%XX` escapes before it resolves the path. Anchors are not checked.
+- It resolves the path relative to the file; a target that starts with `/` is relative to the repository root. A path that leaves the repository fails. A link to a folder passes when Git tracks at least one file in that folder.
 - Each broken link prints as `<file>:<line>: <target>`, and the step ends as FAIL with exit code 1.
 
 | Run | Input | Result |
 |---|---|---|
-| Crafted test file | 3 bad links: a missing file, a path outside the repository, an ignored file | 3 of 3 reported, each with file and line; step FAIL |
+| Tracked file `docs/team.md` with 3 lines added at the end, 2026-12-22 | `[demo missing](missing-file.md)`, `[demo outside](../../outside.md)`, `[demo ignored](../.terraform/tl-57.md)` (a file that exists on disk in a folder that Git ignores) | 3 of 3 reported: `docs/team.md:167: missing-file.md`, `docs/team.md:168: ../../outside.md`, `docs/team.md:169: ../.terraform/tl-57.md`; Summary `FAIL  markdown links`, exit code 1 |
 | Real repository | every tracked `.md` file | 0 broken links; step PASS |
 
 - [x] The step failed on each bad link and named the file and the line (tech lead)
-- [ ] The test file is gone and `git status` shows no change from the test (tech lead)
+- [x] The 3 lines were removed by writing back the original bytes of `docs/team.md`; `git status --short` printed nothing (tech lead)
 - [ ] CI: the log of job `checks` on the pull request of this task shows `PASS  markdown links` in the Summary (owner)
 
 ## Documentation review
