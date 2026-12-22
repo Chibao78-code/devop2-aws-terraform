@@ -6,6 +6,7 @@
 # TLS is not used yet: HTTPS on 443 and the redirect from 80 arrive in Task 17.
 
 resource "aws_lb" "this" {
+  # checkov:skip=CKV_AWS_150: deletion_protection is an input on purpose: dev turns it off so the environment can be torn down each session, prod turns it on (Task 11) and its root test checks it.
   # checkov:skip=CKV_AWS_91: Access logs need a second bucket and grow with every request; the load balancer metrics in CloudWatch and the alarms of Task 12 cover operations.
   # checkov:skip=CKV2_AWS_20: The redirect from HTTP to HTTPS needs a certificate and a custom domain, which arrive in Task 17.
   # checkov:skip=CKV2_AWS_28: An AWS WAF web ACL has a monthly charge; only port 80 is open and invalid header fields are dropped.

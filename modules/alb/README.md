@@ -73,6 +73,7 @@ Recorded in [ADR 0007](../../docs/adr/0007-checkov-exceptions.md):
 
 - `CKV_AWS_2` and `CKV_AWS_103` on `aws_lb_listener.http`, and `CKV2_AWS_20` on `aws_lb.this`: plain HTTP until Task 17.
 - `CKV_AWS_91` on `aws_lb.this`: no access logs (second bucket, storage cost).
+- `CKV_AWS_150` on `aws_lb.this`: deletion protection is an input; dev turns it off on purpose, prod turns it on.
 - `CKV2_AWS_28` on `aws_lb.this`: no AWS WAF (monthly charge).
 - `CKV_AWS_378` on `aws_lb_target_group.app`: HTTP from the load balancer to the app, inside the VPC.
 
