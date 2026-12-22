@@ -72,11 +72,15 @@ jobs:
 
   plan:
     needs: checks
-    # The vars context is available in a job-level if (GitHub docs, Contexts
-    # reference, "Context availability"). An unset variable is an empty
-    # string. A pull request from a fork or from Dependabot gets neither the
-    # variables nor a token that the role trusts, so the job is skipped
-    # instead of failing.
+    # Skipped, instead of failing, when:
+    # - a repository variable is not set yet. The vars context is available
+    #   in a job-level if (GitHub docs, Contexts reference, "Context
+    #   availability"), and an unset variable reads as an empty string;
+    # - the pull request comes from a fork. Such runs get no write
+    #   permission, so no OIDC token (GitHub docs, Workflow syntax,
+    #   "permissions");
+    # - Dependabot opened it. Its pull requests change action pins, and new
+    #   action code should not run with AWS credentials before a review.
     if: >-
       vars.TF_STATE_BUCKET != '' &&
       vars.AWS_PLAN_ROLE_ARN != '' &&
