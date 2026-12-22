@@ -57,13 +57,16 @@ This task proves the other tasks. A portfolio reader checks the claims in the RE
   - 6. What is not included: LCU charges, NAT data processing, data transfer, S3 and KMS requests beyond the free requests, SNS, the domain and Route 53 of Task 17.
   - 7. Comparison with the plan: estimate versus real cost for each session type, with the reason for each difference.
   - New prices that this task adds (for example the KMS key, 1 USD per month, https://aws.amazon.com/kms/pricing/, checked 2026-12-21) go into section 1 with source and date. A price that nobody checked is marked "to verify".
-- `scripts/check.ps1`, new step "relative links". The tech lead owns `scripts/check.ps1` and writes this step; the dev does not edit it:
-  - Checks `README.md` and every `.md` file under `docs/`, except files that Git ignores, because CI does not have them (how the step finds them, for example with `git check-ignore`, is the tech lead's choice).
-  - For each Markdown link `[text](target)` outside code blocks and inline code: skip `http://`, `https://`, `mailto:` and links that start with `#`; remove the `#anchor` part; resolve the path relative to the file; fail when no file or folder exists there.
-  - A committed file must not link to a file that Git ignores, because the link would fail in CI.
-  - Anchors are not checked (assumption; GitHub anchor rules are complex).
-  - ASCII only; runs on Windows PowerShell 5.1 and `pwsh` 7; prints every broken link with the file name.
+- `scripts/check.ps1`, step `markdown links` (function `Get-BrokenMarkdownLink` and the step after it). The tech lead owns `scripts/check.ps1` and writes this step; the dev does not edit it:
+  - Checks every `.md` file that Git tracks, from the list of `git ls-files`: `README.md`, the files under `docs/`, the module READMEs and every other tracked `.md` file. A file that Git ignores or does not track is not checked.
+  - For each Markdown link `[text](target)` outside fenced code blocks and inline code, skips targets that start with a URL scheme (`scheme:`, for example `https:` or `mailto:`), targets that start with `#`, and targets that contain `<` (template placeholders such as `<link>`).
+  - For every other target: removes the `#anchor` and `?query` parts, decodes `%XX` escapes, and resolves the path relative to the file; a leading `/` means the repository root.
+  - Fails when the resolved path is outside the repository, or is neither a tracked file nor a folder that holds a tracked file. A link to an ignored or untracked file therefore fails, because that file does not exist on GitHub or in CI.
+  - Anchors are not checked: a link to a missing heading in an existing file passes.
+  - ASCII only; runs on Windows PowerShell 5.1 and `pwsh` 7; prints every broken link as `<file>:<line>: <target>` and ends the step as FAIL with exit code 1. When `git` is not on the PATH, the step is skipped.
 - The owner's final checklist: the tech lead writes the ordered list of every step the owner still has to do, task by task. The checklist is kept outside the repository. The evidence file of this task has a summary table of its main steps, in order, and the cleanup checklist.
+  - All AWS work of the owner runs once, at the end of the project, on the final code of `main`, after every task branch is merged. The plans of the final code therefore show other resource counts than the learning note of each task, which describes the code of that task. `docs/evidence/task-16.md`, "Resource counts", lists the counts of the final code and has a column for the real `Plan:` lines.
+  - The owner's evidence goes on branch `task-16-evidence`, created from `main`: the filled evidence files and the bootstrap backend change in `bootstrap/terraform.tf` after the state move. The branch is merged with its own pull request, with job `checks` green.
 - Cleanup (engineer): tear down prod with "Tear down prod (Task 11)", then dev with `terraform destroy`; set `DEV_AUTO_APPLY` to `false`; keep `bootstrap/`, including the KMS key.
 - Learning note: how to present the project in an interview (the 10 problems and their proofs); what each document is for; rollback options; reading Cost Explorer.
 
@@ -85,9 +88,9 @@ This task proves the other tasks. A portfolio reader checks the claims in the RE
 - [ ] `docs/runbook.md`, "Rollback (Task 16)" covers the app release, an infrastructure change, a failed instance refresh and the state, with the risks.
 - [ ] `docs/runbook.md` says that the KMS key stays after the cleanup and how to schedule its deletion, cancel it, and what stops working.
 - [ ] `docs/cost-estimate.md` sections 2-7 are filled in; every price has a source and a date or "to verify"; section 4 and 7 have the real numbers from Cost Explorer.
-- [ ] Every relative link in README and docs points to an existing file: the "relative links" step of `scripts/check.ps1` passes, and it skips files that Git ignores.
-- [ ] The links step fails on a broken link. The tech lead shows it once by adding a link to a missing file in a copy of a doc, running `scripts/check.ps1` (expected: FAIL with the file and the link), and reverting the change.
-- [ ] No committed file links to a file that Git ignores.
+- [ ] Every relative link in README and docs points to an existing file: the `markdown links` step of `scripts/check.ps1` checks every tracked `.md` file in the repository (README, `docs/`, the module READMEs and any other), as described in Scope, and the Summary shows `PASS  markdown links`.
+- [ ] The `markdown links` step fails on a broken link. After the dev finishes, the tech lead shows it once: bad links (a missing file, a path outside the repository, an ignored file) in a `.md` file that `git ls-files` lists, for example a test file added with `git add`; `scripts/check.ps1` ends with FAIL and prints each bad link as `<file>:<line>: <target>`; then the tech lead removes the test change and ticks the tech lead boxes in `docs/evidence/task-16.md`, "Links step fails on a broken link".
+- [ ] No committed file links to a file that Git ignores or does not track (the `markdown links` step fails on such a link).
 - [ ] The tech lead has written the owner's final ordered checklist (kept outside the repository), and `docs/evidence/task-16.md` has the summary table of its main steps.
 - [ ] dev and prod are destroyed; only bootstrap remains: `terraform state list` in `envs/dev` and `envs/prod` prints nothing, and a search of the account for resources with the tag `Project = devop2` finds only resources with `Environment = bootstrap`.
 - [ ] No NAT gateway, load balancer, running instance or Elastic IP with the tag `Project = devop2` is left, and `DEV_AUTO_APPLY` is `false`.
@@ -107,8 +110,8 @@ This task proves the other tasks. A portfolio reader checks the claims in the RE
 ## Dependencies
 
 - Tasks 02-15: the code, the ADRs, the runbook sections and the evidence files of every task.
-- The links in the README point to evidence files that exist on this branch. The proofs inside them come from the owner, who does every apply, drill and screenshot at the end of the project, in task order. The link check passes before the owner fills the files; the "Proof" claims are true only after the owner has filled them.
-- The tech lead adds the "relative links" step to `scripts/check.ps1` and writes the owner's final checklist.
+- The links in the README point to evidence files that exist on this branch. The proofs inside them come from the owner, who does every apply, drill and screenshot once, at the end of the project, on the final code of `main`, in task order, and commits them on branch `task-16-evidence` (Scope, "The owner's final checklist"). The link check passes before the owner fills the files; the "Proof" claims are true only after the owner has filled them.
+- The tech lead adds the `markdown links` step to `scripts/check.ps1` and writes the owner's final checklist.
 - Sections 4 and 7 of `docs/cost-estimate.md` need the owner's numbers from Cost Explorer, which shows a day's cost the next day (to verify).
 - The cleanup is the owner's last step: tear down prod, then dev; keep `bootstrap/`.
 - The AWS CLI is signed in on the engineer's machine for the cleanup checks.
