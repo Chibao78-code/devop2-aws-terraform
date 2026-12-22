@@ -293,7 +293,20 @@ else {
     Assert-Tool -Name 'checkov' -InstallHint 'Install it with: py -m pip install --user checkov (Windows) or pip install checkov (Linux)'
     $checkovConfig = Join-Path $RepoRoot '.checkov.yaml'
     Invoke-Step -Name 'checkov' -WorkingDirectory $RepoRoot -Command {
-        checkov --config-file $checkovConfig
+        # Checkov skips a file it cannot parse, and its exit code stays 0 when
+        # the files it did read pass. The summary line then ends with
+        # "Parsing errors: N", so a file that was never scanned fails the step.
+        $checkovOutput = @(checkov --config-file $checkovConfig 2>&1 | ForEach-Object { "$_" })
+        $checkovExit = $LASTEXITCODE
+        $checkovOutput | ForEach-Object { Write-Host $_ }
+        $parseErrors = @($checkovOutput | Where-Object { $_ -match 'Parsing errors:\s*[1-9]' })
+        if ($checkovExit -eq 0 -and $parseErrors.Count -gt 0) {
+            Write-Host 'Checkov could not parse at least one file, so that file was not scanned.' -ForegroundColor Red
+            $global:LASTEXITCODE = 1
+        }
+        else {
+            $global:LASTEXITCODE = $checkovExit
+        }
     }
 }
 
