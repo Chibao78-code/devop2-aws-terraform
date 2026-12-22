@@ -48,7 +48,7 @@ Người dùng yêu cầu khác trong chat thì làm theo người dùng. Riêng
 
 - **Cấu trúc:** `bootstrap/` tài nguyên cấp tài khoản (người dùng apply tay), `modules/<tên>/` module dùng lại, `envs/dev` và `envs/prod` chỉ gọi module, `app/` app Node.js, `scripts/` (`check.ps1`), `docs/` (`conventions.md`, `runbook.md`, `adr/`, `evidence/`, `learning/`), `.github/` (CI, mẫu PR) (`docs/conventions.md`, mục Repository layout).
 - **Mỗi module có:** `main.tf`, `variables.tf` (mọi biến có `type` và `description`), `outputs.tf` (mọi output có `description`), `versions.tf`, `README.md`, `tests/*.tftest.hcl` chạy bằng `mock_provider` (`docs/conventions.md`, mục Module layout).
-- **Quy tắc đặt tên:** tài nguyên AWS `devop2-<env>-<thành phần>`; bucket `devop2-<mục đích>-<hex ngẫu nhiên>`; label Terraform là danh từ snake_case, dùng `this` hoặc `main` khi module chỉ có một resource cùng loại; biến số có đơn vị trong tên (`docs/conventions.md`, mục Naming).
+- **Quy tắc đặt tên:** tài nguyên AWS `devop2-<env>-<thành phần>`; bucket `devop2-<mục đích>-<hex ngẫu nhiên>`; label Terraform là danh từ snake_case, dùng `this` hoặc `main` khi module chỉ có một resource cùng loại, hoặc một danh từ nêu mục đích khi nói rõ hơn (ví dụ `aws_eip.nat`); biến số có đơn vị trong tên (`docs/conventions.md`, mục Naming).
 - **Quy tắc Terraform:** policy IAM và S3 viết bằng `jsonencode()`; `for_each` theo khóa ổn định (ví dụ AZ), `count` chỉ dùng làm công tắc bật tắt; AZ truyền vào bằng biến, không đọc từ data source (`docs/conventions.md`, mục Terraform rules).
 - **Script PowerShell:** chỉ ký tự ASCII, chạy được trên PowerShell 5.1 và `pwsh` 7 (`docs/plan.md:105`).
 - **Ví dụ code đúng phong cách của dự án:**

@@ -19,8 +19,8 @@ Các bước cần bạn làm (apply, migrate state, demo lock, tạo issue, rul
 
 ## Task 4: network phần 2
 
-- [ ] 7. `modules/network`: private subnet, NAT Gateway (1 NAT dùng chung hoặc mỗi AZ 1 NAT), route table private, S3 gateway endpoint, test cho cả 2 kiểu NAT.
-- [ ] 8. Nối private network vào `envs/dev` (1 NAT), ADR 0003, learning note và khung evidence.
+- [x] 7. `modules/network`: private subnet, NAT Gateway (1 NAT dùng chung hoặc mỗi AZ 1 NAT), route table private, S3 gateway endpoint, test cho cả 2 kiểu NAT.
+- [x] 8. Nối private network vào `envs/dev` (1 NAT), ADR 0003, learning note và khung evidence. Tester PASS ngày 2026-12-22 (`docs/qa/review-task-04.md` mục 9).
 
 ## Task 5: security groups
 
