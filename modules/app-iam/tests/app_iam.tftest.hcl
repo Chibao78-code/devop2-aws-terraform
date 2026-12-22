@@ -195,6 +195,11 @@ run "no_permissions_boundary_by_default" {
     condition     = aws_iam_role.this.permissions_boundary == null
     error_message = "Without permissions_boundary_arn the role must have no permissions boundary."
   }
+
+  assert {
+    condition     = output.permissions_boundary_arn == null
+    error_message = "Without permissions_boundary_arn the permissions_boundary_arn output must be null."
+  }
 }
 
 run "permissions_boundary_when_set" {
@@ -208,6 +213,13 @@ run "permissions_boundary_when_set" {
   assert {
     condition     = aws_iam_role.this.permissions_boundary == "arn:aws:iam::111122223333:policy/devop2-workload-boundary"
     error_message = "The role must use the permissions_boundary_arn input as its boundary."
+  }
+
+  # Read from the role, so a root test sees the boundary that the role
+  # really gets, not only the input.
+  assert {
+    condition     = output.permissions_boundary_arn == aws_iam_role.this.permissions_boundary
+    error_message = "The permissions_boundary_arn output must be the boundary of the role."
   }
 }
 

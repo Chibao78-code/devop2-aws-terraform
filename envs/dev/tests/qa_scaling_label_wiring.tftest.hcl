@@ -46,6 +46,15 @@ mock_provider "aws" {
   }
 }
 
+# Task 14: the app-iam module checks that it gets a policy ARN as its
+# permissions boundary.
+override_data {
+  target = data.aws_iam_policy.workload_boundary
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+  }
+}
+
 # The monitoring module (Task 12) checks that it gets an SNS topic ARN.
 override_data {
   target = data.aws_sns_topic.alerts

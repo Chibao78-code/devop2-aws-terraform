@@ -36,16 +36,21 @@ data "aws_ssm_parameter" "artifacts_bucket" {
   name = "/devop2/artifacts-bucket-name"
 }
 
+data "aws_iam_policy" "workload_boundary" {
+  name = "devop2-workload-boundary"
+}
+
 module "app_iam" {
   source = "../../modules/app-iam"
 
-  name_prefix           = "devop2-dev"
-  environment           = "dev"
-  artifacts_bucket_name = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+  name_prefix              = "devop2-dev"
+  environment              = "dev"
+  artifacts_bucket_name    = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+  permissions_boundary_arn = data.aws_iam_policy.workload_boundary.arn
 }
 ```
 
-Task 14 creates a permissions boundary and passes its ARN in `permissions_boundary_arn`; until then the roots leave it out.
+Since Task 14 the roots pass the permissions boundary `devop2-workload-boundary`, which `bootstrap/` creates. The deployment roles of CI may create `devop2-<env>-*` roles only with that boundary, so a deployment from CI fails if the boundary is missing. The boundary allows exactly the actions of `AmazonSSMManagedInstanceCore` and `s3:GetObject` on `app/*` of the artifacts bucket, so the role keeps the permissions described above.
 
 ## Inputs
 
@@ -65,6 +70,7 @@ Task 14 creates a permissions boundary and passes its ARN in `permissions_bounda
 | `instance_profile_name` | Name of the instance profile, `<name_prefix>-app`. Used by the launch template (Task 9). The output waits for the managed and inline policies of the role, so an instance never boots with a role that cannot yet download its release |
 | `instance_profile_arn` | ARN of the instance profile. Contains the account ID |
 | `artifacts_read_arn` | Resource of the inline policy statement. Root module tests read it to check which bucket and prefix reach the module |
+| `permissions_boundary_arn` | Permissions boundary of the role, read from the role, or `null`. Root module tests read it (Task 14). Contains the account ID |
 
 ## Cost
 
@@ -88,7 +94,7 @@ The tests use `mock_provider "aws"` with `partition = "aws"` and need no AWS cre
 - that the exclusive lists hold exactly `AmazonSSMManagedInstanceCore` and `read-app-releases`, for the app role;
 - the inline policy: one statement, `Allow`, the single action `s3:GetObject`, the single resource `arn:aws:s3:::<bucket>/app/dev/*`, and `app/prod/*` for `environment = "prod"`;
 - that no action or principal has a wildcard, and that the resource has one wildcard, at the end after `/app/dev/`;
-- no permissions boundary by default, and the given ARN when it is set;
+- no permissions boundary by default, and the given ARN when it is set, also in the `permissions_boundary_arn` output;
 - the instance profile name and its role, and the outputs;
 - that the ARNs follow the partition of the provider (`aws-cn` with `override_data`);
 - that an unknown environment, an invalid bucket name or one with a path, a prefix of 61 characters or with a space, an empty prefix, and a boundary that is not a policy ARN or holds a wildcard are rejected, and that a prefix of 60 characters and a boundary under a policy path are accepted.

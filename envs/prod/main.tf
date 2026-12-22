@@ -1,9 +1,9 @@
 # Environment root: it only calls modules, plus data sources that read what
-# bootstrap/ and AWS publish (SSM parameters and the alert topic). envs/dev
-# and envs/prod use these same files: every difference between the
-# environments lives in terraform.tfvars, plus the backend key in
-# terraform.tf. scripts/check.ps1 fails when the top-level .tf files of the
-# two folders differ.
+# bootstrap/ and AWS publish (SSM parameters, the alert topic and the
+# permissions boundary). envs/dev and envs/prod use these same files: every
+# difference between the environments lives in terraform.tfvars, plus the
+# backend key in terraform.tf. scripts/check.ps1 fails when the top-level .tf
+# files of the two folders differ.
 
 locals {
   # Resource names follow devop2-<env>-<component>, for example devop2-dev-vpc
@@ -72,12 +72,21 @@ module "release" {
 
 # Instance role of the app: Session Manager and read access to the releases of
 # this environment only. The launch template uses the instance profile.
+#
+# The permissions boundary is created by bootstrap/. The deployment roles of
+# CI may create devop2-<env>-* roles only with this boundary, so the role
+# must carry it. Its ARN contains the account ID, so it is found by name.
+data "aws_iam_policy" "workload_boundary" {
+  name = "devop2-workload-boundary"
+}
+
 module "app_iam" {
   source = "../../modules/app-iam"
 
-  name_prefix           = local.name_prefix
-  environment           = var.environment
-  artifacts_bucket_name = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+  name_prefix              = local.name_prefix
+  environment              = var.environment
+  artifacts_bucket_name    = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+  permissions_boundary_arn = data.aws_iam_policy.workload_boundary.arn
 }
 
 # Latest Amazon Linux 2023 AMI for x86_64 (t3 instances), from the public

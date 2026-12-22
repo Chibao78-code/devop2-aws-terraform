@@ -34,6 +34,15 @@ override_data {
   }
 }
 
+# Task 14: the permissions boundary that bootstrap/ creates. Its ARN contains
+# the account ID, so the root finds it by name.
+override_data {
+  target = data.aws_iam_policy.workload_boundary
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+  }
+}
+
 # Added in Task 9: the compute module needs a valid AMI ID and the root
 # volume of that AMI.
 override_data {
@@ -81,6 +90,18 @@ run "dev_app_iam" {
     condition     = startswith(module.app_iam.artifacts_read_arn, "arn:aws:s3:::${module.release.artifact_bucket}/")
     error_message = "The role must read the bucket that the release uploads to."
   }
+
+  # The deployment roles of CI may create devop2-dev-* roles only with this
+  # boundary (Task 14), so the root must pass the policy found by name.
+  assert {
+    condition     = module.app_iam.permissions_boundary_arn == "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+    error_message = "The app role must carry the boundary devop2-workload-boundary that the root reads by name."
+  }
+
+  assert {
+    condition     = data.aws_iam_policy.workload_boundary.name == "devop2-workload-boundary"
+    error_message = "The root must look the boundary up by the name devop2-workload-boundary."
+  }
 }
 
 # dev uses environment = "dev", so the run above cannot tell a passed value
@@ -100,5 +121,25 @@ run "root_passes_environment_to_app_iam_module" {
   assert {
     condition     = module.app_iam.artifacts_read_arn == "arn:aws:s3:::devop2-artifacts-abc123/app/prod/*"
     error_message = "The dev root must pass var.environment to the app-iam module."
+  }
+}
+
+# Every other test of this folder uses the same boundary ARN, so an ARN
+# written into main.tf would pass them. With another account in the ARN of
+# the data source, the boundary of the role must follow (Task 14).
+# 111122223333 is another example account ID of the AWS documentation.
+run "boundary_follows_the_policy_found_by_name" {
+  command = plan
+
+  override_data {
+    target = data.aws_iam_policy.workload_boundary
+    values = {
+      arn = "arn:aws:iam::111122223333:policy/devop2-workload-boundary"
+    }
+  }
+
+  assert {
+    condition     = module.app_iam.permissions_boundary_arn == "arn:aws:iam::111122223333:policy/devop2-workload-boundary"
+    error_message = "The dev root must pass the ARN of data.aws_iam_policy.workload_boundary to the app-iam module."
   }
 }

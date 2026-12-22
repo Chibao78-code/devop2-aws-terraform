@@ -44,6 +44,15 @@ mock_provider "aws" {
   }
 }
 
+# Task 14: the app-iam module checks that it gets a policy ARN as its
+# permissions boundary.
+override_data {
+  target = data.aws_iam_policy.workload_boundary
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+  }
+}
+
 # The alarms notify the topic that bootstrap/ creates. Its ARN contains the
 # account ID, so the root reads it by name.
 override_data {

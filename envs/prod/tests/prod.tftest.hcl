@@ -77,6 +77,15 @@ override_data {
   }
 }
 
+# Task 14: the permissions boundary that bootstrap/ creates, found by name
+# because its ARN contains the account ID.
+override_data {
+  target = data.aws_iam_policy.workload_boundary
+  values = {
+    arn = "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+  }
+}
+
 override_data {
   target = module.compute.data.aws_ami.this
   values = {
@@ -209,6 +218,13 @@ run "prod_release_and_role" {
   assert {
     condition     = strcontains(module.compute.user_data_script, "'s3://devop2-artifacts-abc123/${module.release.artifact_key}'")
     error_message = "The boot script of prod must download the prod release."
+  }
+
+  # The deployment role of prod may create devop2-prod-* roles only with this
+  # boundary (Task 14).
+  assert {
+    condition     = module.app_iam.permissions_boundary_arn == "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+    error_message = "The app role of prod must carry the boundary devop2-workload-boundary that the root reads by name."
   }
 }
 

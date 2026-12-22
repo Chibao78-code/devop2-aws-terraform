@@ -33,3 +33,10 @@ output "artifacts_read_arn" {
   description = "Resource of the only statement of the inline policy: arn:<partition>:s3:::<bucket>/app/<environment>/*. Root module tests read it to check which bucket and prefix reach the module."
   value       = local.artifacts_read_arn
 }
+
+# Read from the role, not from the input, so a root test sees the boundary
+# that the role really gets. A root test can read only module outputs.
+output "permissions_boundary_arn" {
+  description = "ARN of the permissions boundary of the role, or null when it has none. It contains the account ID, so do not commit or print it unmasked."
+  value       = aws_iam_role.this.permissions_boundary
+}
