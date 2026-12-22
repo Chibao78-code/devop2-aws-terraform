@@ -38,3 +38,24 @@ variable "budget_email" {
   description = "Email address that receives budget alerts. Set it with the TF_VAR_budget_email environment variable; never commit it."
   sensitive   = true
 }
+
+variable "alert_email" {
+  type        = string
+  description = "Email address that the devop2-alerts topic sends CloudWatch alarm notifications to. Set it with the TF_VAR_alert_email environment variable; never commit it."
+  sensitive   = true
+
+  validation {
+    # One @, no spaces, and a dot in the domain part. AWS checks the address
+    # itself by sending a confirmation email; this rule only catches typos
+    # during the plan.
+    condition     = can(regex("^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", var.alert_email))
+    error_message = "alert_email must look like name@example.com: one @, no spaces, and a dot in the domain."
+  }
+}
+
+variable "activate_cost_allocation_tags" {
+  type        = bool
+  description = "Activate the tags Project and Environment as cost allocation tags. Leave false until AWS lists the tags in the Billing console, about 24 hours after the first deployment that uses them."
+  default     = false
+  nullable    = false
+}

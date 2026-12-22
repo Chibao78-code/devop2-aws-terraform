@@ -1,12 +1,22 @@
 # The AWS provider is mocked, so no credentials are needed.
 # The random provider runs for real.
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # Under command = apply the provider checks that the alert subscription
+  # (Task 12) gets a topic ARN in the AWS format. 123456789012 is the example
+  # account ID of the AWS documentation, not a real account.
+  mock_resource "aws_sns_topic" {
+    defaults = {
+      arn = "arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"
+    }
+  }
+}
 
 variables {
   owner          = "test-owner"
   repository_url = "https://github.com/example/devop2-aws-terraform"
   budget_email   = "alerts@example.com"
+  alert_email    = "alerts@example.com"
 }
 
 run "creates_state_bucket_and_budget" {

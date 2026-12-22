@@ -12,6 +12,7 @@ variables {
   owner          = "test-owner"
   repository_url = "https://github.com/example/devop2-aws-terraform"
   budget_email   = "alerts@example.com"
+  alert_email    = "alerts@example.com"
 }
 
 run "accepts_decimal_budget" {

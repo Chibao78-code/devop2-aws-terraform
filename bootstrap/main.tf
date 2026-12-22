@@ -35,6 +35,118 @@ resource "aws_ssm_parameter" "artifacts_bucket_name" {
   insecure_value = module.artifacts_bucket.id
 }
 
+# --- Alerts (Task 12) ---------------------------------------------------------
+# One SNS topic for every environment. The CloudWatch alarms of envs/dev and
+# envs/prod find it by name, because its ARN contains the account ID.
+
+data "aws_caller_identity" "current" {}
+
+data "aws_partition" "current" {}
+
+data "aws_region" "current" {}
+
+locals {
+  alerts_topic_name = "devop2-alerts"
+  account_id        = data.aws_caller_identity.current.account_id
+  partition         = data.aws_partition.current.partition
+  region            = data.aws_region.current.region
+
+  # Built from its parts, so the topic policy can name the topic it belongs
+  # to. Every alarm of this account and Region matches alarms_arn_pattern.
+  alerts_topic_arn   = "arn:${local.partition}:sns:${local.region}:${local.account_id}:${local.alerts_topic_name}"
+  alarms_arn_pattern = "arn:${local.partition}:cloudwatch:${local.region}:${local.account_id}:alarm:*"
+
+  # Limits a service principal to requests made for the alarms of this
+  # account and Region (confused deputy protection).
+  cloudwatch_alarm_condition = {
+    StringEquals = { "aws:SourceAccount" = local.account_id }
+    ArnLike      = { "aws:SourceArn" = local.alarms_arn_pattern }
+  }
+}
+
+# CloudWatch can publish to an encrypted topic only when the key is a customer
+# managed key whose key policy lets CloudWatch use it. The AWS managed key
+# aws/sns does not work, because its key policy cannot be changed
+# (https://repost.aws/knowledge-center/cloudwatch-configure-alarm-sns).
+# See docs/adr/0008-alert-topic-encryption.md.
+resource "aws_kms_key" "alerts" {
+  description             = "Encrypts the devop2-alerts SNS topic. CloudWatch alarms may use it to publish."
+  enable_key_rotation     = true
+  deletion_window_in_days = 7
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Without this statement nobody, not even the account, can manage or
+        # delete the key. "Resource": "*" in a key policy means this key.
+        Sid       = "AccountManagesTheKey"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "CloudWatchAlarmsUseTheKey"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource  = "*"
+        Condition = local.cloudwatch_alarm_condition
+      },
+    ]
+  })
+}
+
+resource "aws_kms_alias" "alerts" {
+  name          = "alias/devop2-alerts"
+  target_key_id = aws_kms_key.alerts.key_id
+}
+
+resource "aws_sns_topic" "alerts" {
+  name              = local.alerts_topic_name
+  kms_master_key_id = aws_kms_key.alerts.arn
+
+  # Replaces the default topic policy, which lets any principal of the account
+  # use the topic. Principals of this account still manage the topic through
+  # their IAM policies; this policy only adds CloudWatch alarms as publishers,
+  # as the AWS re:Post article above recommends.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "CloudWatchAlarmsPublish"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = local.alerts_topic_arn
+        Condition = local.cloudwatch_alarm_condition
+      },
+    ]
+  })
+}
+
+# AWS sends a confirmation email; the subscription stays "Pending
+# confirmation" until the recipient clicks the link. Terraform cannot do that.
+resource "aws_sns_topic_subscription" "alert_email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
+}
+
+# --- Cost allocation tags (Task 12) -------------------------------------------
+# AWS lists a user-defined tag for activation only after it has seen the tag
+# on a resource, up to 24 hours after the first deployment that uses it
+# (provider documentation of aws_ce_cost_allocation_tag, v6.75.0). The switch
+# stays off until then. The two tags have an identity each, so for_each keys
+# them by name; the switch decides whether the set is empty.
+resource "aws_ce_cost_allocation_tag" "this" {
+  for_each = var.activate_cost_allocation_tags ? toset(["Project", "Environment"]) : toset([])
+
+  tag_key = each.key
+  status  = "Active"
+}
+
 resource "aws_budgets_budget" "monthly" {
   # devop2-<env>-<component>, with bootstrap as the environment
   # (docs/conventions.md, "Naming"; QA finding R2-02).
