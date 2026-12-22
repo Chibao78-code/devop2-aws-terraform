@@ -4,6 +4,9 @@
 
 .DESCRIPTION
     Steps, in order. A step is skipped when there is nothing for it to check.
+      0. compare envs (dev, prod): when both exist, their top-level .tf
+         files must be identical; terraform.tf may differ only in the line
+         with the backend key
       1. terraform fmt -check -recursive (repository root)
       2. For every Terraform directory (bootstrap, modules/*, envs/*):
          terraform init -backend=false, terraform validate,
@@ -134,6 +137,68 @@ function Get-TerraformDirectory {
 
 Write-Host "Repository: $RepoRoot"
 $terraformDirs = @(Get-TerraformDirectory)
+
+# 0. dev and prod must use the same root files (Task 11). Only the inputs in
+# terraform.tfvars and the backend key may differ, so a change always runs in
+# dev before it reaches prod and prod cannot grow logic of its own.
+function Get-RootFileText {
+    param([string]$Path, [switch]$WithoutBackendKey)
+    $text = [System.IO.File]::ReadAllText($Path).Replace("`r", '')
+    $lines = $text -split "`n"
+    if ($WithoutBackendKey) {
+        $lines = @($lines | Where-Object { $_ -notmatch '^\s*key\s*=' })
+    }
+    return ($lines -join "`n")
+}
+
+function Compare-EnvironmentRoot {
+    param([string]$First, [string]$Second)
+    $problems = New-Object System.Collections.Generic.List[string]
+    $firstNames = @(Get-ChildItem -LiteralPath $First -File | Where-Object { $_.Extension -eq '.tf' } | ForEach-Object { $_.Name } | Sort-Object)
+    $secondNames = @(Get-ChildItem -LiteralPath $Second -File | Where-Object { $_.Extension -eq '.tf' } | ForEach-Object { $_.Name } | Sort-Object)
+    $firstLabel = Get-RelativePath -Path $First
+    $secondLabel = Get-RelativePath -Path $Second
+    foreach ($name in $firstNames) {
+        if ($secondNames -notcontains $name) {
+            $problems.Add("$name exists only in $firstLabel")
+        }
+    }
+    foreach ($name in $secondNames) {
+        if ($firstNames -notcontains $name) {
+            $problems.Add("$name exists only in $secondLabel")
+        }
+    }
+    foreach ($name in $firstNames) {
+        if ($secondNames -notcontains $name) {
+            continue
+        }
+        $isBackendFile = ($name -eq 'terraform.tf')
+        $firstText = Get-RootFileText -Path (Join-Path $First $name) -WithoutBackendKey:$isBackendFile
+        $secondText = Get-RootFileText -Path (Join-Path $Second $name) -WithoutBackendKey:$isBackendFile
+        if ($firstText -cne $secondText) {
+            $problems.Add("$name differs between $firstLabel and $secondLabel")
+        }
+    }
+    return , $problems
+}
+
+$devRoot = Join-Path $RepoRoot (Join-Path 'envs' 'dev')
+$prodRoot = Join-Path $RepoRoot (Join-Path 'envs' 'prod')
+if ((Test-Path -LiteralPath $devRoot -PathType Container) -and (Test-Path -LiteralPath $prodRoot -PathType Container)) {
+    Write-Host ''
+    Write-Host '==> compare envs (dev, prod)' -ForegroundColor Cyan
+    $differences = Compare-EnvironmentRoot -First $devRoot -Second $prodRoot
+    if ($differences.Count -gt 0) {
+        foreach ($line in $differences) {
+            Write-Host "  $line" -ForegroundColor Red
+        }
+        Stop-WithFailure -Name 'compare envs (dev, prod)' -ExitCode 1 -Message 'envs/dev and envs/prod must have the same top-level .tf files; only the backend key line in terraform.tf may differ. Put environment differences in terraform.tfvars.'
+    }
+    Add-Result -Name 'compare envs (dev, prod)' -Status 'PASS'
+}
+else {
+    Add-Result -Name 'compare envs (dev, prod): envs/prod does not exist yet' -Status 'SKIP'
+}
 
 # 1-2. Terraform formatting, validation and tests.
 if ($terraformDirs.Count -eq 0) {
