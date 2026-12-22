@@ -9,15 +9,16 @@
 //
 // Profiles, chosen with -e PROFILE=... (default: scale):
 //
-//   scale   Ramps up to RATE requests per second (default 5, which is 300
-//           requests per minute: more than 2 instances x 60, the dev scaling
-//           target), holds it for HOLD (default 12m) so the group scales
-//           out, then ramps down and stops. The scale-in happens after the
-//           run; watch it in the activity history of the group.
-//   deploy  A steady RATE requests per second (default 2) for DURATION
-//           (default 15m), long enough for an instance refresh. Fails when
-//           any request fails, so the exit code of k6 is the result of the
-//           zero-downtime drill.
+//   scale   Ramps up to RATE requests per second (a whole number, default 5,
+//           which is 300 requests per minute: more than 2 instances x 60,
+//           the dev scaling target), holds it for HOLD (default 12m) so the
+//           group scales out, then ramps down and stops. The scale-in
+//           happens after the run; watch it in the activity history of the
+//           group.
+//   deploy  A steady RATE requests per second (a whole number, default 2)
+//           for DURATION (default 15m), long enough for an instance
+//           refresh. Fails when any request fails, so the exit code of k6
+//           is the result of the zero-downtime drill.
 //
 // k6 is not run by scripts/check.ps1. It sends real traffic to AWS, which
 // adds load balancer charges.
@@ -42,12 +43,17 @@ if (!__ENV.BASE_URL || !/^https?:\/\/[^\s/]+\/?$/.test(__ENV.BASE_URL)) {
 }
 const BASE_URL = __ENV.BASE_URL.replace(/\/$/, '');
 
-function positiveNumber(name, fallback) {
-  const value = __ENV[name] === undefined ? fallback : Number(__ENV[name]);
-  if (!Number.isFinite(value) || value <= 0) {
-    throw new Error(name + ' must be a positive number, got ' + __ENV[name]);
+// RATE is an integer option of the arrival-rate executors, so only a whole
+// number above 0, written with digits only, is accepted.
+function positiveInteger(name, fallback) {
+  const raw = __ENV[name];
+  if (raw === undefined) {
+    return fallback;
   }
-  return value;
+  if (!/^[1-9][0-9]*$/.test(raw)) {
+    throw new Error(name + ' must be a whole number above 0 (requests per second), for example -e ' + name + '=5, got "' + raw + '"');
+  }
+  return Number(raw);
 }
 
 // Arrival-rate executors start iterations at a fixed rate, whatever the
@@ -61,14 +67,14 @@ const profiles = {
     preAllocatedVUs: 10,
     maxVUs: 50,
     stages: [
-      { target: positiveNumber('RATE', 5), duration: '1m' },
-      { target: positiveNumber('RATE', 5), duration: __ENV.HOLD || '12m' },
+      { target: positiveInteger('RATE', 5), duration: '1m' },
+      { target: positiveInteger('RATE', 5), duration: __ENV.HOLD || '12m' },
       { target: 0, duration: '1m' },
     ],
   },
   deploy: {
     executor: 'constant-arrival-rate',
-    rate: positiveNumber('RATE', 2),
+    rate: positiveInteger('RATE', 2),
     timeUnit: '1s',
     duration: __ENV.DURATION || '15m',
     preAllocatedVUs: 5,

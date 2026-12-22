@@ -96,3 +96,37 @@ test('every request checks status 200', () => {
   const code = codeLines().join('\n');
   assert.match(code, /'status is 200': \(r\) => r\.status === 200/);
 });
+
+// k6 documents rate as an integer option of constant-arrival-rate, so RATE
+// must be a whole number above 0. The function is cut out of the script and
+// run here with a fake __ENV; the rest of the script needs k6.
+function rateReader(env) {
+  const code = scriptText();
+  const match = code.match(/\nfunction positiveInteger\(name, fallback\) \{\n[\s\S]*?\n\}\n/);
+  assert.ok(match, 'the script must define function positiveInteger(name, fallback)');
+  // eslint-disable-next-line no-new-func
+  return new Function('__ENV', `${match[0]}\nreturn positiveInteger;`)(env);
+}
+
+test('RATE goes through positiveInteger in both profiles', () => {
+  const code = codeLines().join('\n');
+  const uses = code.match(/positiveInteger\('RATE', \d+\)/g) || [];
+  assert.equal(uses.length, 3, 'two stages of scale and the rate of deploy');
+  assert.doesNotMatch(code, /positiveNumber\(/);
+});
+
+test('RATE accepts whole numbers above 0 and the default', () => {
+  assert.equal(rateReader({})('RATE', 5), 5);
+  assert.equal(rateReader({ RATE: '1' })('RATE', 5), 1);
+  assert.equal(rateReader({ RATE: '40' })('RATE', 5), 40);
+});
+
+test('RATE rejects fractions, zero, negatives, signs and text with a clear message', () => {
+  for (const value of ['2.5', '0', '-3', '+3', '', ' ', '1e2', 'abc', '03', 'Infinity']) {
+    assert.throws(
+      () => rateReader({ RATE: value })('RATE', 5),
+      (err) => err instanceof Error && /^RATE must be a whole number above 0/.test(err.message),
+      `RATE=${JSON.stringify(value)} must be rejected`,
+    );
+  }
+});
