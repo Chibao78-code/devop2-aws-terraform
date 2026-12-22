@@ -46,6 +46,6 @@ Mỗi task có backlog `docs/backlog/task-NN.md`, code và test viết trước,
 
 - [x] 21. Bước `markdown links` trong `scripts/check.ps1` (kiểm mọi link tương đối trong file `.md` Git đang theo dõi).
 - [x] 22. Sửa các phát hiện minor của QA Task 15 (lịch drift `17 1 * * *`, `--max-items`) và các dòng lệch với code trong backlog và evidence Task 10, 13, 15.
-- [ ] 23. Runbook "Rollback (Task 16)" và mục xóa key KMS; rà lại mọi ADR và ADR 0007; `docs/cost-estimate.md` mục 2-7.
-- [ ] 24. README (link evidence cho 10 vấn đề, roadmap, trạng thái, mục Documentation), `docs/architecture.md`, learning note Task 16.
-- [ ] 25. Evidence Task 16 (bảng các bước của bạn theo thứ tự, kiểm dọn dẹp) và QA review Task 16.
+- [x] 23. Runbook "Rollback (Task 16)" và mục xóa key KMS; rà lại mọi ADR và ADR 0007; `docs/cost-estimate.md` mục 2-7.
+- [x] 24. README (link evidence cho 10 vấn đề, roadmap, trạng thái, mục Documentation), `docs/architecture.md`, learning note Task 16.
+- [x] 25. Evidence Task 16 (bảng các bước của bạn theo thứ tự, kiểm dọn dẹp) và QA review Task 16: tester PASS ngày 2026-12-22 (`docs/qa/review-task-16.md`); các phát hiện R16-01 đến R16-09 đã sửa trong cùng task.
