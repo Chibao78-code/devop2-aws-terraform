@@ -67,3 +67,8 @@ output "app_instance_profile_name" {
   description = "Name of the instance profile of the app instances, devop2-<env>-app."
   value       = module.app_iam.instance_profile_name
 }
+
+output "asg_name" {
+  description = "Name of the Auto Scaling Group of the app instances, devop2-<env>-app."
+  value       = module.compute.asg_name
+}

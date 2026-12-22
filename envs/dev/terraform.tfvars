@@ -21,3 +21,8 @@ app_port = 3000
 # Off in dev, so the environment can be torn down at the end of each session.
 # prod turns it on (Task 11).
 alb_deletion_protection = false
+
+# App instances (docs/conventions.md, "Environments and IP plan").
+instance_type = "t3.micro"
+asg_min_size  = 2
+asg_max_size  = 4

@@ -28,6 +28,30 @@ override_data {
   }
 }
 
+# Added in Task 9: the compute module needs a valid AMI ID and the root
+# volume of that AMI.
+override_data {
+  target = data.aws_ssm_parameter.ami
+  values = {
+    insecure_value = "ami-0123456789abcdef0"
+  }
+}
+
+override_data {
+  target = module.compute.data.aws_ami.this
+  values = {
+    root_device_name = "/dev/xvda"
+    block_device_mappings = [
+      {
+        device_name  = "/dev/xvda"
+        ebs          = { volume_size = "8", volume_type = "gp3", encrypted = "false", delete_on_termination = "true", iops = "3000", snapshot_id = "snap-0123456789abcdef0", throughput = "125" }
+        no_device    = ""
+        virtual_name = ""
+      },
+    ]
+  }
+}
+
 # dev sets single_nat_gateway = true, which is also the module default, so the
 # dev inputs alone cannot show that the root passes the value to the module.
 # prod (Task 11) reuses these files with single_nat_gateway = false.

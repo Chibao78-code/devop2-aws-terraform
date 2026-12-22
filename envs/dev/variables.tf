@@ -66,3 +66,18 @@ variable "alb_deletion_protection" {
     error_message = "alb_deletion_protection must be true or false, not null."
   }
 }
+
+variable "instance_type" {
+  type        = string
+  description = "EC2 instance type of the app instances: t3.micro in dev, t3.small in prod (docs/conventions.md). The AMI is x86_64, so the type must be x86_64 too."
+}
+
+variable "asg_min_size" {
+  type        = number
+  description = "Smallest number of app instances. At least 2, one per Availability Zone, so that one instance or zone can fail."
+}
+
+variable "asg_max_size" {
+  type        = number
+  description = "Largest number of app instances that scaling may reach: 4 in dev, 6 in prod."
+}

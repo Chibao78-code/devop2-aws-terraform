@@ -31,6 +31,14 @@ mock_provider "aws" {
       arn = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-dev-app/fedcba9876543210"
     }
   }
+
+  # Added in Task 9: under command = apply the provider checks that the
+  # Auto Scaling Group receives a launch template ID in the AWS format.
+  mock_resource "aws_launch_template" {
+    defaults = {
+      id = "lt-0123456789abcdef0"
+    }
+  }
 }
 
 # Added in Task 7: the root reads the artifacts bucket name from an SSM
@@ -40,6 +48,30 @@ override_data {
   target = data.aws_ssm_parameter.artifacts_bucket
   values = {
     insecure_value = "devop2-artifacts-abc123"
+  }
+}
+
+# Added in Task 9: the compute module needs a valid AMI ID and the root
+# volume of that AMI.
+override_data {
+  target = data.aws_ssm_parameter.ami
+  values = {
+    insecure_value = "ami-0123456789abcdef0"
+  }
+}
+
+override_data {
+  target = module.compute.data.aws_ami.this
+  values = {
+    root_device_name = "/dev/xvda"
+    block_device_mappings = [
+      {
+        device_name  = "/dev/xvda"
+        ebs          = { volume_size = "8", volume_type = "gp3", encrypted = "false", delete_on_termination = "true", iops = "3000", snapshot_id = "snap-0123456789abcdef0", throughput = "125" }
+        no_device    = ""
+        virtual_name = ""
+      },
+    ]
   }
 }
 
