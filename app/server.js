@@ -7,6 +7,7 @@
 
 const { loadConfig } = require('./src/config');
 const { startServer } = require('./src/server');
+const { stopApp } = require('./src/stop');
 const { writeLog } = require('./src/log');
 
 async function main() {
@@ -17,15 +18,10 @@ async function main() {
     imdsEndpoint: config.imdsEndpoint,
   });
 
-  const stop = (signal) => {
-    writeLog({ event: 'stopping', signal });
-    // The same shutdown function that the tests call. Exit code 0 also when
-    // the deadline forced the remaining connections closed: the stop itself
-    // worked, and the "stopped" log line records forced: true.
-    app.shutdown().then(() => process.exit(0));
-  };
-  process.once('SIGTERM', () => stop('SIGTERM'));
-  process.once('SIGINT', () => stop('SIGINT'));
+  // stopApp runs the same shutdown function that the tests call, and exits
+  // when it ends, or at the latest a few seconds after its deadline.
+  process.once('SIGTERM', () => stopApp({ app, signal: 'SIGTERM' }));
+  process.once('SIGINT', () => stopApp({ app, signal: 'SIGINT' }));
 
   return app;
 }

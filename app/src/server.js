@@ -14,9 +14,9 @@ const { writeLog } = require('./log');
 // app keeps them 5 seconds longer, so the load balancer never sends a
 // request on a connection that the app has just closed (that gives HTTP 502).
 const KEEP_ALIVE_TIMEOUT_MS = 65_000;
-// Longer than the keep-alive timeout (decision D-06), so the limit on
-// receiving request headers can never end a connection earlier than the
-// keep-alive timeout allows. It stays below requestTimeout (default 300 s).
+// Longer than the keep-alive timeout, so the limit on receiving request
+// headers can never end a connection earlier than the keep-alive timeout
+// allows. It stays below requestTimeout (default 300 s).
 const HEADERS_TIMEOUT_MS = 66_000;
 // systemd waits 90 seconds by default before it kills a stopping service;
 // the app gives up on slow requests well before that.

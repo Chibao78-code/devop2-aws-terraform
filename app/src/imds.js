@@ -8,6 +8,7 @@
 //
 // The whole read has one deadline. On any error or timeout both values are
 // "unknown", so the app still starts and /health never depends on metadata.
+// An answer that is empty or longer than MAX_BODY_BYTES counts as an error.
 
 const http = require('node:http');
 
@@ -30,20 +31,33 @@ function request(endpoint, path, { method, headers, signal }) {
       (res) => {
         const chunks = [];
         let size = 0;
+        let tooLong = false;
         res.on('data', (chunk) => {
+          if (tooLong) return;
           size += chunk.length;
           if (size > MAX_BODY_BYTES) {
-            req.destroy(new Error(`${method} ${path}: answer longer than ${MAX_BODY_BYTES} bytes`));
+            // Destroying the request does not stop the response from
+            // emitting 'end', so the flag makes 'end' reject as well.
+            tooLong = true;
+            const err = new Error(`${method} ${path}: answer longer than ${MAX_BODY_BYTES} bytes`);
+            reject(err);
+            req.destroy(err);
             return;
           }
           chunks.push(chunk);
         });
         res.on('end', () => {
+          if (tooLong) return;
           if (res.statusCode !== 200) {
             reject(new Error(`${method} ${path}: HTTP ${res.statusCode}`));
             return;
           }
-          resolve(Buffer.concat(chunks).toString('utf8').trim());
+          const body = Buffer.concat(chunks).toString('utf8').trim();
+          if (body === '') {
+            reject(new Error(`${method} ${path}: empty answer`));
+            return;
+          }
+          resolve(body);
         });
         res.on('error', reject);
       },
