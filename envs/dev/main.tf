@@ -1,9 +1,12 @@
 # Environment root: it only calls modules, plus data sources that read what
-# bootstrap/ and AWS publish in SSM Parameter Store. Every difference between
-# environments lives in terraform.tfvars, so prod can reuse these files as is.
+# bootstrap/ and AWS publish in SSM Parameter Store. envs/dev and envs/prod
+# use these same files: every difference between the environments lives in
+# terraform.tfvars, plus the backend key in terraform.tf. scripts/check.ps1
+# fails when the top-level .tf files of the two folders differ.
 
 locals {
-  # Resource names follow devop2-<env>-<component>, for example devop2-dev-vpc.
+  # Resource names follow devop2-<env>-<component>, for example devop2-dev-vpc
+  # in dev and devop2-prod-vpc in prod.
   name_prefix = "devop2-${var.environment}"
 
   # The project tags (docs/conventions.md, "Tags"). providers.tf uses them as
