@@ -122,7 +122,7 @@ terraform destroy
 
 Check the Billing console the next day.
 
-After the destroy, the EC2 console (**Load balancers**) shows no `devop2-<env>-alb`, and the VPC console shows no NAT gateway in the Available state and no Elastic IP with the tag `Project = devop2`. A load balancer with deletion protection on (prod, Task 11) cannot be deleted; see "Tear down prod".
+After the destroy, the EC2 console (**Load balancers**) shows no `devop2-<env>-alb`, **Instances** shows no running instance with the tag `Project = devop2` (Task 9), and the VPC console shows no NAT gateway in the Available state and no Elastic IP with the tag `Project = devop2`. A load balancer with deletion protection on (prod, Task 11) cannot be deleted; see "Tear down prod".
 
 ## Local quality checks
 
@@ -132,6 +132,36 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 ```
 
 Use `-SkipCheckov` or `-SkipTflint` for a faster run while iterating. Run the full script before opening a pull request.
+
+## Connect to an app instance with Session Manager (Task 9)
+
+The app instances have no public IP address, no SSH key and no inbound rule for SSH. The SSM Agent, preinstalled on Amazon Linux 2023 ([Systems Manager User Guide](https://docs.aws.amazon.com/systems-manager/latest/userguide/ami-preinstalled-agent.html)), opens an outbound HTTPS connection to Systems Manager through the NAT gateway, with the instance role (`AmazonSSMManagedInstanceCore`). A session rides on that connection, so no port is opened on the instance.
+
+One-time setup on Windows: install the Session Manager plugin for the AWS CLI. The installer needs administrator rights ([install the plugin on Windows](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-windows.html), checked 2026-12-22):
+
+1. Download and run `https://s3.amazonaws.com/session-manager-downloads/plugin/latest/windows/SessionManagerPluginSetup.exe`. Leave the install location empty.
+2. Open a new PowerShell window and run `session-manager-plugin`. It prints `The Session Manager plugin is installed successfully. Use the AWS CLI to start a session.` If the command is not found, add `C:\Program Files\Amazon\SessionManagerPlugin\bin\` to `PATH`.
+
+Start a session (sign in first, see the top of this runbook):
+
+```powershell
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,HealthStatus]" --output table
+aws ssm start-session --target <instance-id> --region ap-southeast-1
+```
+
+Useful commands inside the session (the shell runs as `ssm-user`, which can use `sudo`):
+
+| Command | Shows |
+|---|---|
+| `sudo systemctl status app --no-pager` | Whether the app service runs, and its command line |
+| `sudo journalctl -t devop2-user-data --no-pager` | Each step of the boot script: install, download, unpack, service start, or `failed at line N` |
+| `sudo journalctl -u app --no-pager` | App log lines (JSON): `started`, `stopped` |
+| `curl -s http://localhost:3000/health` | `{"status":"ok"}` when the app answers |
+| `sudo systemctl restart app` | A clean stop (`"event":"stopped"`) and a new start |
+
+Type `exit` to end the session. If `start-session` reports that the target is not connected, the agent has not registered yet (wait a few minutes after launch), or the instance cannot reach Systems Manager over HTTPS 443 (check the NAT gateway route and the app security group egress rule).
+
+A boot script that fails always fails the same way, so the group replaces instances again and again. Open a session on a new instance quickly and read `journalctl -t devop2-user-data`. A `403 Access Denied` on the download usually means a wrong key, because the role has no `s3:ListBucket` (`modules/app-iam/README.md`).
 
 ## Incident drills (Task 10)
 
