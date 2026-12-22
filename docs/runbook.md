@@ -12,6 +12,8 @@ $env:AWS_PROFILE = "devop2"       # applies to the current terminal
 aws sts get-caller-identity --region ap-southeast-1   # the Arn must end with user/devop2-admin, never root
 ```
 
+The output holds the account ID, in `Account` and in `Arn`: mask it before you paste it into evidence, an issue or a chat.
+
 The CLI refreshes the session for up to 12 hours. After that, run `aws login --profile devop2` again.
 
 If Terraform reports that it cannot find valid credentials, export the session to environment variables for the current terminal, then run Terraform again:
@@ -488,13 +490,13 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
 5. Check that nothing of prod is left. Every command is read-only and must print nothing, except the first one, which must fail with `LoadBalancerNotFound`:
 
    ```powershell
-   aws elbv2 describe-load-balancers --names devop2-prod-alb --region ap-southeast-1
+   aws elbv2 describe-load-balancers --names devop2-prod-alb --query "LoadBalancers[].LoadBalancerName" --output text --region ap-southeast-1
    aws ec2 describe-nat-gateways --filter "Name=tag:Environment,Values=prod" "Name=state,Values=pending,available,deleting" --query "NatGateways[].[NatGatewayId,State]" --output text --region ap-southeast-1
    aws ec2 describe-addresses --filters "Name=tag:Environment,Values=prod" --query "Addresses[].[AllocationId,PublicIp]" --output text --region ap-southeast-1
    aws ec2 describe-instances --filters "Name=tag:Environment,Values=prod" "Name=instance-state-name,Values=pending,running,stopping,stopped" --query "Reservations[].Instances[].InstanceId" --output text --region ap-southeast-1
    ```
 
-   A deleted NAT gateway stays visible in the `deleted` state for a while; the state filter leaves it out. Or check in the consoles: **Load balancers** (EC2) shows no `devop2-prod-alb`; **NAT gateways** and **Elastic IPs** (VPC) show none with `Environment = prod` except NAT gateways in the `Deleted` state; **Instances** (EC2) shows none running with `Environment = prod`.
+   If the load balancer still exists, the first command prints its name; the `--query` keeps its ARN, which contains the account ID, out of the output. A deleted NAT gateway stays visible in the `deleted` state for a while; the state filter leaves it out. Or check in the consoles: **Load balancers** (EC2) shows no `devop2-prod-alb`; **NAT gateways** and **Elastic IPs** (VPC) show none with `Environment = prod` except NAT gateways in the `Deleted` state; **Instances** (EC2) shows none running with `Environment = prod`.
 
 `terraform.tfvars` keeps `alb_deletion_protection = true`, so the next deployment of prod turns the protection on again.
 
@@ -535,7 +537,7 @@ The group uses the ELB health check and replaces a failed instance. A deregister
    aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
    ```
 
-2. In a Session Manager session on one instance: `sudo systemctl stop app`. Expected: the target turns `unhealthy` after about 20 seconds, and the ALARM email of `devop2-dev-unhealthy-hosts` arrives after 2 to 3 minutes. If none arrives within 5 minutes, record the alarm **History** and `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --region ap-southeast-1 --max-items 5`.
+2. In a Session Manager session on one instance: `sudo systemctl stop app`. Expected: the target turns `unhealthy` after about 20 seconds, and the ALARM email of `devop2-dev-unhealthy-hosts` arrives after 2 to 3 minutes. If none arrives within 5 minutes, record the alarm **History** and `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --max-items 5 --query "Activities[].[StartTime,StatusCode,Description]" --output table --region ap-southeast-1`. The `--query` leaves out `AutoScalingGroupARN`, which contains the account ID; the actions in the alarm **History** name the topic ARN, which contains it too, so mask it there.
 3. After the ALARM email: `sudo systemctl start app` in the same session. Expected: the target turns `healthy` after about 20 seconds, and the OK email of the same alarm arrives 1 to 2 minutes later.
 4. **changes AWS**: resume the replacement right after the OK email. The `describe-auto-scaling-groups` command of step 1 then prints nothing:
 
@@ -715,11 +717,11 @@ Steps for dev; for prod use `prod/terraform.tfstate` and `envs/prod`. Sign in fi
 2. Save a copy of the current version, then download the chosen earlier version (read-only for AWS; both files hold the full state in plain text, and `build/` is ignored by Git):
 
    ```powershell
-   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate build\state-current.tfstate --region ap-southeast-1
-   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate --version-id <VersionId> build\state-restore.tfstate --region ap-southeast-1
+   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate build\state-current.tfstate --query "VersionId" --output text --region ap-southeast-1
+   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate --version-id <VersionId> build\state-restore.tfstate --query "VersionId" --output text --region ap-southeast-1
    ```
 
-   `--version-id` needs `s3:GetObjectVersion` ([AWS CLI reference, `get-object`](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html), read 2026-12-22). `get-object` writes the bytes as they are; Terraform needs a state file in UTF-8 without a byte order mark, which a PowerShell pipe can break.
+   `--version-id` needs `s3:GetObjectVersion` ([AWS CLI reference, `get-object`](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html), read 2026-12-22). Each command prints the version ID it downloaded; the `--query` leaves out `SSEKMSKeyId`, the KMS key of the object, which holds the account ID. `get-object` writes the bytes as they are; Terraform needs a state file in UTF-8 without a byte order mark, which a PowerShell pipe can break.
 
 3. With the tech lead, compare the two files: the resources, `serial` and `lineage`. Then write the earlier version as the current state (**changes the state**; the engineer runs it):
 
