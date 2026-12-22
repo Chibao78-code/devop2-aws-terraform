@@ -165,6 +165,187 @@ A boot script that fails always fails the same way, so the group replaces instan
 
 ## Incident drills (Task 10)
 
+Three drills prove that the site survives an instance failure, scales with the load and takes a deploy without a failed request. Run them in one session on `envs/dev`, after the deployment of Task 10 (`docs/learning/task-10.md`, step 1), and tear the environment down at the end. Plan about 2 hours. Every command below is read-only, except the ones marked **changes AWS**: run those yourself.
+
+### Before the drills
+
+```powershell
+$env:AWS_PROFILE = "devop2"
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+$dns = terraform output -raw alb_dns_name
+$asg = terraform output -raw asg_name
+k6 version
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query "Quota.Value"
+aws ec2 describe-instance-types --instance-types t3.micro --query "InstanceTypes[0].VCpuInfo.DefaultVCpus"
+```
+
+- The quota `L-1216C47A` (running On-Demand Standard instances, counted in vCPUs) must cover twice `max_size`: an instance refresh may run 200% of the desired capacity. dev: up to 8 instances of t3.micro, so 8 times the vCPU count of the second command. Below that, ask for an increase first (Task 01) and skip drill 3 until it is granted.
+- Both targets of the target group are `healthy` (`docs/learning/task-09.md`, step 2).
+
+Useful read-only commands during every drill:
+
+```powershell
+# Instances of the group, their zone, lifecycle state and health
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names $asg --query "AutoScalingGroups[0].{Desired:DesiredCapacity,Min:MinSize,Max:MaxSize,Instances:Instances[].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]}" --output json
+# What the group did and why (newest first)
+aws autoscaling describe-scaling-activities --auto-scaling-group-name $asg --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table
+# Health of the targets in the load balancer
+$tg = aws elbv2 describe-target-groups --names devop2-dev-app --query "TargetGroups[0].TargetGroupArn" --output text
+aws elbv2 describe-target-health --target-group-arn $tg --query "TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]" --output table
+```
+
+`$tg` holds the account ID: do not paste it.
+
+### Drill 1: an instance fails
+
+Goal: the site keeps answering from the other instance, and the group replaces the lost one by itself.
+
+1. Terminal 1, one request per second with a timestamp. The log goes to `envs/dev/build/`, which Git ignores:
+
+   ```powershell
+   $log = "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev\build\drill1.log"
+   while ($true) { $c = curl.exe -s -o NUL -m 5 -w "%{http_code}" "http://$dns/"; "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $c" | Tee-Object -FilePath $log -Append; Start-Sleep -Seconds 1 }
+   ```
+
+2. Terminal 2: pick one instance ID from the first command above, write down the UTC time, then **changes AWS**:
+
+   ```powershell
+   aws autoscaling terminate-instance-in-auto-scaling-group --instance-id <instance-id> --no-should-decrement-desired-capacity
+   ```
+
+   `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html), read 2026-12-22).
+
+3. Watch with the read-only commands. Record, in UTC: the termination request; the target `draining`; the activity `Launching a new EC2 instance`; the new target `initial`, then `healthy`; 2 healthy targets again.
+4. Stop the loop with Ctrl+C. Count the lines that are not `200`:
+
+   ```powershell
+   (Select-String -Path $log -Pattern " 200$" -NotMatch).Count
+   ```
+
+Expected: 0 or very few failed requests. Through the Auto Scaling API the group deregisters the instance first and waits for the deregistration delay (30 seconds) before it stops it ([instance lifecycle](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-lifecycle.html)), so requests move to the other instance. For about 5 minutes one instance serves everything, then the replacement becomes healthy in the same zone as the lost one.
+
+Harder variant: terminate the instance in the EC2 console (**Instances**, **Instance state**, **Terminate**) instead. This is a crash from the point of view of the load balancer: it keeps sending requests until 2 health checks fail (about 20 seconds with the settings of `modules/alb`), so a few requests can fail. Record the number either way.
+
+Write the postmortem of this drill with the template below.
+
+### Drill 2: scale out and in
+
+Goal: the target tracking policy raises the desired capacity above 2 under load, and lowers it back to 2 after the load.
+
+1. Terminal 1:
+
+   ```powershell
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform"
+   k6 run -e BASE_URL=http://$dns -e PROFILE=scale scripts/loadtest.js
+   ```
+
+   The profile ramps up to 5 requests per second (300 per minute) in 1 minute, holds it for 12 minutes and ramps down in 1 minute. With 2 instances that is 150 requests per instance per minute, above the target of 60, so the policy asks for about 5 instances and gets the maximum of 4.
+
+2. Terminal 2, every few minutes: the read-only commands above, and the policy with its alarms:
+
+   ```powershell
+   aws autoscaling describe-policies --auto-scaling-group-name $asg --query "ScalingPolicies[].[PolicyName,PolicyType,TargetTrackingConfiguration.TargetValue,Alarms[].AlarmName]" --output json
+   aws cloudwatch describe-alarms --alarm-name-prefix "TargetTracking-$asg" --query "MetricAlarms[].[AlarmName,StateValue]" --output table
+   ```
+
+   The CloudWatch console shows the metric: **Metrics**, `ApplicationELB`, **Per AppELB, per TG Metrics**, `RequestCountPerTarget` for `devop2-dev-app`, statistic Sum, period 1 minute.
+
+3. After k6 ends, keep watching. Scale in is slower than scale out ([target tracking](https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html)); the exact delay is to verify, count about 15 minutes.
+
+Expected: the activity history shows launches that raise the capacity (for example from 2 to 4) during the run, and terminations back to 2 after it; the k6 summary shows `http_req_failed` below 1%. The prefix `TargetTracking-<group name>` of the alarms that AWS creates is to verify; if the second command prints nothing, take the names from the first.
+
+### Drill 3: deploy under load
+
+Goal: k6 counts 0 failed requests while the instance refresh replaces every instance, and every instance then runs the new version.
+
+1. Make a harmless change in `app/`: in `app/package.json`, add ` Drill 3.` at the end of the `description` value. Any change to a file outside `app/test/` gives a new version.
+2. Terminal 2, in `envs/dev`:
+
+   ```powershell
+   terraform plan -out=tfplan
+   ```
+
+   Expected: `Plan: 1 to add, 2 to change, 1 to destroy.` A new release object (`module.release.aws_s3_object.app`, new key, created before the old one is removed), new user data in the launch template, and a new template version in the group (to verify on the first run). Stop if anything else changes.
+
+3. Terminal 1, from the repository root:
+
+   ```powershell
+   k6 run -e BASE_URL=http://$dns -e PROFILE=deploy -e DURATION=20m scripts/loadtest.js
+   ```
+
+4. Terminal 2, once k6 runs, **changes AWS**:
+
+   ```powershell
+   terraform apply tfplan
+   ```
+
+   Terraform does not wait for the refresh. Follow it until `Status` is `Successful`:
+
+   ```powershell
+   aws autoscaling describe-instance-refreshes --auto-scaling-group-name $asg --max-records 1 --query "InstanceRefreshes[0].[Status,StatusReason,PercentageComplete,InstancesToUpdate]" --output table
+   ```
+
+   ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/describe-instance-refreshes.html), read 2026-12-22.) Expected sequence: 2 new instances launch (4 in total), they become healthy targets, the refresh waits the warmup (240 seconds), then the 2 old targets go `draining` and the old instances terminate.
+
+5. When the refresh is `Successful`, stop k6 with Ctrl+C if it still runs, or let it finish. Then:
+
+   ```powershell
+   1..10 | ForEach-Object { curl.exe -s "http://$dns/"; "" }
+   terraform output app_version
+   ```
+
+Expected: the k6 summary shows `http_req_failed` at `0.00%`, both thresholds with a check mark, and exit code 0 (`$LASTEXITCODE`); every response shows the new `version`, equal to `terraform output app_version`.
+
+If k6 reports failed requests, record when they happened compared with the refresh steps. The usual causes are a warmup shorter than the boot (new instances still `initial` when the old ones drain) and a missing graceful shutdown.
+
+6. Undo the change: `git restore app/package.json`. The next deployment returns to the old version, through another instance refresh.
+
+### Postmortem template
+
+Blameless: describe what the system and the process did, not who made a mistake. Times in UTC.
+
+```markdown
+## Postmortem: <title>
+
+- **Date:** YYYY-MM-DD
+- **Author:** <name>
+- **Status:** draft | final
+
+### Summary
+Two or three sentences: what happened, how long, what the users saw.
+
+### Impact
+- Duration: HH:MM:SS to HH:MM:SS UTC (N minutes)
+- Failed requests: N of M (x.xx%), from <k6 summary or loop log>
+- Capacity: N of 2 instances healthy during N minutes
+
+### Timeline (UTC)
+| Time | Event |
+|---|---|
+| HH:MM:SS | Fault injected / first symptom |
+| HH:MM:SS | Detected by <who or what> |
+| HH:MM:SS | Replacement launched |
+| HH:MM:SS | Service fully recovered |
+
+### Detection
+How the failure became visible (health check, k6, alarm in Task 12) and how long it took.
+
+### Root cause
+For a drill: the injected fault. For a real incident: the cause, found by asking why until a fixable cause appears.
+
+### Resolution and recovery
+What restored the service, by itself or by hand.
+
+### What went well
+### What went wrong
+### Action items
+| Action | Owner | Due date |
+|---|---|---|
+| | | |
+```
+
+Save the postmortem of drill 1 in `docs/evidence/task-10.md`.
+
 ## Tear down prod (Task 11)
 
 ## Handling drift (Task 15)
