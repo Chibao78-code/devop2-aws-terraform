@@ -38,11 +38,11 @@ module "network" {
 | `name_prefix` | `string` | | Prefix for the `Name` tag of every resource, for example `devop2-dev` |
 | `vpc_cidr` | `string` | | IPv4 CIDR block of the VPC, written with its network address: `10.10.0.0/16`, not `10.10.0.5/16`. IPv6 blocks are rejected |
 | `azs` | `list(string)` | | At least two different Availability Zones. The subnet CIDR lists follow this order |
-| `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
-| `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
+| `public_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address, from /16 to /28. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
+| `private_subnet_cidrs` | `list(string)` | | One IPv4 CIDR block per AZ, in the order of `azs`, written with its network address, from /16 to /28. Each block must be inside `vpc_cidr` and must not overlap another subnet block |
 | `single_nat_gateway` | `bool` | `true` | `true`: one NAT gateway, shared by every private subnet. The first AZ in `azs` holds the shared NAT gateway, so changing the first AZ replaces the NAT gateway and its Elastic IP, and the public address of outbound traffic changes. `false`: one NAT gateway per AZ; a new order of `azs` replaces nothing |
 
-The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC or an overlapping subnet only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public. Terraform runs the checks of an input after the checks of every input they refer to, and skips them when one of those fails: when `vpc_cidr` or `public_subnet_cidrs` is wrong, the errors of the inputs that refer to it appear only after the first fix.
+The input checks run during `terraform plan`, before anything is created. Without them AWS rejects a subnet outside the VPC, an overlapping subnet or a subnet block smaller than /28 only while the change is being made, when the NAT gateway and its Elastic IP may already exist and bill. The overlap check covers both subnet lists, and Terraform reports it on `private_subnet_cidrs`, also when both overlapping blocks are public. Terraform runs the checks of an input after the checks of every input they refer to, and skips them when one of those fails: when `vpc_cidr` or `public_subnet_cidrs` is wrong, the errors of the inputs that refer to it appear only after the first fix.
 
 ## Outputs
 
@@ -85,8 +85,11 @@ The tests use `mock_provider "aws"` and need no AWS credentials; the mock pins t
 - run `nat_per_az` (`single_nat_gateway = false`): one public NAT gateway per AZ, and each private route table uses the NAT gateway in its own AZ;
 - the S3 endpoint: type `Gateway`, service `com.amazonaws.ap-southeast-1.s3`, attached to both private route tables and not to the public one;
 - that every list output follows the order of `azs`; run `cidr_block_outputs_follow_azs_order` lists the AZs in reverse for the two CIDR block outputs;
-- that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, CIDR blocks that are not IPv4 or have host bits set (for each of the three CIDR inputs), subnet blocks outside `vpc_cidr`, and overlapping subnet blocks, including a partial overlap (`10.10.2.0/23` and `10.10.3.0/24`) and an overlap between two public blocks.
+- that the validations reject a single AZ, duplicate AZs, CIDR lists that do not match the AZ list, CIDR blocks that are not IPv4 or have host bits set (for each of the three CIDR inputs), subnet blocks outside `vpc_cidr`, and overlapping subnet blocks, including a partial overlap (`10.10.2.0/23` and `10.10.3.0/24`) and an overlap between two public blocks;
+- that subnet blocks smaller than /28 (`/29`, `/32`) are rejected in both lists, and that `/28` blocks are accepted.
 
 `tests/nat_layout_edge_cases.tftest.hcl` holds the QA edge cases from the Task 4 review (`docs/qa/review-task-04.md`): three AZs with both NAT layouts, AZs listed in another order (with one NAT gateway it moves to the new first AZ; with one per AZ nothing is replaced), a change from one NAT gateway to one per AZ, the endpoint service name in another Region, and an invalid public subnet CIDR block.
+
+`tests/subnet_cidr_edge_cases.tftest.hcl` holds the QA edge cases for the subnet CIDR rules from round 2 of the Task 4 review (section 9): adjacent blocks that do not overlap, partial overlaps in either list and in a third AZ, a subnet block equal to or larger than `vpc_cidr`, the first and last blocks of the VPC range, the prod IP plan, and the order in which Terraform reports input errors.
 
 The dev root has its own tests in `envs/dev/tests/`: `dev.tftest.hcl` checks the dev inputs and, through `public_subnet_cidr_blocks` and `private_subnet_cidr_blocks`, the CIDR blocks that reach this module; `nat_layout_wiring.tftest.hcl` (QA) checks that the root passes `single_nat_gateway` to this module.

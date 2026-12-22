@@ -50,6 +50,21 @@ variable "public_subnet_cidrs" {
   }
 
   validation {
+    # AWS accepts IPv4 subnet blocks from /16 to /28, and the AWS provider does
+    # not check the size of aws_subnet.cidr_block:
+    # https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
+    # An entry without a prefix length cannot be checked here and passes
+    # (try returns true); the IPv4 rule above reports it.
+    condition = alltrue([
+      for cidr in var.public_subnet_cidrs : try(
+        tonumber(split("/", cidr)[1]) >= 16 && tonumber(split("/", cidr)[1]) <= 28,
+        true
+      )
+    ])
+    error_message = "Every entry in public_subnet_cidrs must have a prefix length from /16 to /28, the subnet sizes that AWS allows; for example 10.10.0.0/29 is too small."
+  }
+
+  validation {
     # A subnet block is inside the VPC block when its prefix is at least as
     # long as the VPC prefix, and both have the same network address at the
     # VPC prefix length. An entry that is not a valid CIDR block counts as
@@ -83,6 +98,17 @@ variable "private_subnet_cidrs" {
       can(cidrnetmask(cidr)) && try(cidrsubnet(cidr, 0, 0) == cidr, false)
     ])
     error_message = "Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block written with its network address, for example 10.10.10.0/24. IPv6 blocks and blocks with host bits set, such as 10.10.10.5/24, are rejected."
+  }
+
+  validation {
+    # The same size rule as public_subnet_cidrs: /16 to /28.
+    condition = alltrue([
+      for cidr in var.private_subnet_cidrs : try(
+        tonumber(split("/", cidr)[1]) >= 16 && tonumber(split("/", cidr)[1]) <= 28,
+        true
+      )
+    ])
+    error_message = "Every entry in private_subnet_cidrs must have a prefix length from /16 to /28, the subnet sizes that AWS allows; for example 10.10.10.0/29 is too small."
   }
 
   validation {

@@ -531,3 +531,58 @@ run "rejects_overlapping_public_cidrs" {
 
   expect_failures = [var.private_subnet_cidrs]
 }
+
+# AWS accepts IPv4 subnet blocks from /16 to /28, and the AWS provider does not
+# check the size of a subnet block, so without a rule a /29 block passes the
+# plan and fails only during the deployment (docs/qa/review-task-04.md, R4-07):
+# https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
+# Each block below is inside the VPC, written with its network address and
+# overlaps nothing, so only the size rule can reject it.
+run "rejects_public_cidr_smaller_than_28" {
+  command = plan
+
+  variables {
+    public_subnet_cidrs = ["10.10.0.0/24", "10.10.1.0/29"]
+  }
+
+  expect_failures = [var.public_subnet_cidrs]
+}
+
+run "rejects_private_cidr_smaller_than_28" {
+  command = plan
+
+  variables {
+    private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0/29"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "rejects_private_cidr_with_32_bits" {
+  command = plan
+
+  variables {
+    # A single address: /32 has no host bits, so the network address rule
+    # accepts it.
+    private_subnet_cidrs = ["10.10.10.10/32", "10.10.11.0/24"]
+  }
+
+  expect_failures = [var.private_subnet_cidrs]
+}
+
+run "accepts_smallest_subnets" {
+  command = plan
+
+  variables {
+    public_subnet_cidrs  = ["10.10.0.0/28", "10.10.1.0/28"]
+    private_subnet_cidrs = ["10.10.10.0/28", "10.10.11.240/28"]
+  }
+
+  assert {
+    condition = (
+      output.public_subnet_cidr_blocks == ["10.10.0.0/28", "10.10.1.0/28"] &&
+      output.private_subnet_cidr_blocks == ["10.10.10.0/28", "10.10.11.240/28"]
+    )
+    error_message = "A /28 subnet block, the smallest size that AWS allows, must be accepted."
+  }
+}
