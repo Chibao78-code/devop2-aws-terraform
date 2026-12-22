@@ -124,6 +124,73 @@ If the job fails:
 - `Error acquiring the state lock` after 60 seconds: another run holds the lock of that environment, or a cancelled run left it. Wait for the other run, or remove a stale lock as described in "Verify state locking".
 - `AccessDenied` during the plan: the read is not covered by `ReadOnlyAccess`. Note the action from the error and tell the tech lead; do not widen the role by hand, because the exclusive policy resources remove any policy that is not in the code.
 
+## CD deployments (Task 14)
+
+`.github/workflows/cd.yml` runs after every push to `main` (a merged pull request) and by hand (**Actions**, **CD**, **Run workflow**). Its three jobs and their roles are described in ADR 0006:
+
+| Job | Role | GitHub environment | Runs when |
+|---|---|---|---|
+| `deploy-dev` | `devop2-ci-apply-dev` | `dev` | `DEV_AUTO_APPLY` is `true` |
+| `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped; makes no plan while the prod state is empty, unless a manual run sets `create_prod` |
+| `deploy-prod` | `devop2-ci-apply-prod` | `prod` (Required reviewers) | `plan-prod` found changes, and a reviewer approved |
+
+Every job is skipped until its repository variables exist, and on any branch other than `main`.
+
+### One-time setup
+
+After `bootstrap/` is deployed with the Task 14 roles:
+
+1. **Settings**, **Environments**, **New environment** `dev`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. No reviewer.
+2. **New environment** `prod`. Under **Required reviewers**, add yourself. Leave **Prevent self-review** unchecked, or nobody can approve, because you work alone. Add the deployment branch rule `main` as for `dev`.
+3. **Settings**, **Secrets and variables**, **Actions**, tab **Variables**:
+
+   | Name | Value |
+   |---|---|
+   | `AWS_APPLY_DEV_ROLE_ARN` | `terraform output -raw ci_apply_dev_role_arn` in `bootstrap/` |
+   | `AWS_APPLY_PROD_ROLE_ARN` | `terraform output -raw ci_apply_prod_role_arn` in `bootstrap/` |
+   | `DEV_AUTO_APPLY` | `false` until you start a session |
+
+   `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` exist since Task 13. Copy each ARN straight from the terminal into the form, never into a file.
+4. Tab **Secrets**, **New repository secret** `PLAN_ENCRYPTION_KEY`: a random value, generated in PowerShell and copied to the clipboard without being shown or saved:
+
+   ```powershell
+   $bytes = New-Object byte[] 32
+   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+   $rng.GetBytes($bytes)
+   $rng.Dispose()
+   [Convert]::ToBase64String($bytes) | Set-Clipboard
+   ```
+
+   Paste it into the secret form, then clear the clipboard with `Set-Clipboard -Value " "`. GitHub never shows the value again. To change the key, create a new value the same way and save it over the old one; plans uploaded with the old key fail to decrypt, so run the workflow again.
+
+### Turn dev deployments on and off
+
+- Start of a session: set `DEV_AUTO_APPLY` to `true`. The next merge to `main` deploys dev.
+- End of a session: set `DEV_AUTO_APPLY` to `false` first, then tear dev down as in the "End-of-session checklist". With the variable still `true`, the next merge rebuilds dev and it bills by the hour.
+
+### Approve or reject a prod deployment
+
+When `plan-prod` finds changes, the run page shows `deploy-prod` as **Waiting** with **Review deployments**.
+
+1. Open the job summary of `plan-prod`: the `Plan:` line and the full plan, with the account ID masked. Read it as you would read a pull request.
+2. **Review deployments**, check `prod`, then **Approve and deploy**, or **Reject**. Rejecting changes nothing in AWS; the encrypted plan expires after one day.
+3. After the approval, the log of `deploy-prod` shows the download, the decryption, `terraform init` and the deployment of the saved `tfplan`, with no new plan. Its summary shows the `Apply complete!` line; the numbers must equal the `Plan:` line of `plan-prod`.
+
+If several merges arrive while a deployment waits, approve only the newest run and reject the older ones: an older plan is stale once a newer one has been deployed.
+
+### Build prod for the first time, or again after a teardown
+
+While the prod state is empty, `plan-prod` writes "skipped: prod state is empty" and nothing waits for a review. To build prod: **Actions**, **CD**, **Run workflow**, branch `main`, check `create_prod`, **Run workflow**. `plan-prod` then plans a full create of prod, and `deploy-prod` waits for your approval as above. Tear prod down by hand with "Tear down prod (Task 11)"; CI never destroys an environment.
+
+### If a job fails
+
+- `Not authorized to perform sts:AssumeRoleWithWebIdentity` in `deploy-dev` or `deploy-prod`: the job did not run in the GitHub environment of the same name, or the environment does not allow the branch. Check the environment name in the job and the deployment branch rule.
+- `AccessDenied` for an `iam:` action during a deployment: the action is missing from the inline policy `manage-workload-roles` (ADR 0006). Note the action and tell the tech lead; the fix is a change in `bootstrap/`, never a wider policy by hand.
+- `Saved plan is stale` (or similar) in `deploy-prod`: the prod state changed after `plan-prod`. Run the workflow again to get a new plan, and review that one.
+- `bad decrypt` in `deploy-prod`: `PLAN_ENCRYPTION_KEY` changed between the two jobs, or the artifact is damaged. Run the workflow again.
+- `The repository secret PLAN_ENCRYPTION_KEY is not set` in `plan-prod`: create the secret (step 4 above).
+- `Error acquiring the state lock`: another run or a local Terraform holds the lock; see "Verify state locking".
+
 ## Verify state locking (Task 2)
 
 1. Terminal 1, in `bootstrap/`: `terraform apply`. Leave it waiting at the "Enter a value" prompt; Terraform holds the lock while it waits.
