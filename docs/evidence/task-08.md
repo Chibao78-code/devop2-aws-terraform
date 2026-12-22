@@ -24,7 +24,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-08.md)
+(Expected on the final code of main: "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty, or "No changes." when dev already runs in this session. 43 is the mock count in docs/evidence/task-16.md, "Resource counts". docs/learning/task-08.md gives the numbers of the Task 8 branch.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -39,11 +39,13 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 IAM console, **Roles**, `devop2-dev-app`:
 
 - [ ] **Trust relationships**: one statement, principal `ec2.amazonaws.com`, action `sts:AssumeRole`
-- [ ] **Permissions**: the AWS managed policy `AmazonSSMManagedInstanceCore` and one inline policy, nothing else
+- [ ] **Permissions policies**: the AWS managed policy `AmazonSSMManagedInstanceCore` and the inline policy `read-app-releases`, nothing else
 - [ ] The inline policy allows only `s3:GetObject` on `arn:aws:s3:::devop2-artifacts-<hex>/app/dev/*`
-- [ ] **Permissions boundary**: not set
+- [ ] **Permissions boundary**: set to the customer managed policy `devop2-workload-boundary`
 - [ ] The role summary shows the instance profile `devop2-dev-app`
 - [ ] Tags include `Project = devop2`, `Environment = dev` and `ManagedBy = terraform`
+
+The boundary comes from Task 14. `envs/dev/main.tf:79-81` finds the policy `devop2-workload-boundary` by name, `envs/dev/main.tf:89` passes its ARN to the module as `permissions_boundary_arn`, and `modules/app-iam/main.tf:41` sets it as `permissions_boundary` of the role. The CI deployment roles may create `devop2-<env>-*` roles only with this boundary (`bootstrap/main.tf`, inline policy `manage-workload-roles`). The learning note of Task 8 describes the role before Task 14, without a boundary.
 
 ## Policy simulation
 
@@ -65,25 +67,28 @@ The commands are read-only. `$roleArn` holds the account ID, so do not paste the
 
 The simulator returns one result per action. Its top-level `EvalDecision` is the most restrictive decision across all the resources in the request, so the first command shows `implicitDeny` there; the decision for each resource is in `ResourceSpecificResults` ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/iam/simulate-principal-policy.html)). The objects do not need to exist: the simulator evaluates the policies only.
 
+The boundary does not change the three expected decisions: it allows `s3:GetObject` on `app/*` of the artifacts bucket and has no `s3:PutObject` (`bootstrap/main.tf`, `aws_iam_policy.workload_boundary`, statement `ReadAppReleases`).
+
 ## Destroy at the end of the session
 
-The role has no charge, but `envs/dev` also contains the NAT gateway and the load balancer, which are billed per hour (see "Cost note").
+The role has no charge, but `envs/dev` also contains the NAT gateway, the load balancer and two instances, which are billed per hour (see "Cost note").
 
 ```text
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] IAM console: the role `devop2-dev-app` is gone
 - [ ] EC2 console, **Load balancers**: `devop2-dev-alb` is gone
+- [ ] EC2 console, **Instances**: no running instance with the tag `Project = devop2`
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
 - [ ] VPC console, **Elastic IPs**: no address with the tag `Project = devop2`
 
 ## Cost note
 
-IAM roles and policies have no charge (to verify in the IAM documentation). `envs/dev` costs 0.0992 USD per hour while it runs: NAT gateway 0.059, its Elastic IP 0.005, load balancer 0.0252 and two load balancer addresses 2 x 0.005, plus LCU and NAT data charges.
+IAM roles and policies have no charge (to verify in the IAM documentation). On the final code, `envs/dev` costs about 0.128 USD per hour while it runs: NAT gateway 0.059, its Elastic IP 0.005, load balancer 0.0252, two load balancer addresses 2 x 0.005, two t3.micro instances 2 x 0.0132 and their gp3 root volumes 0.0021, plus LCU and NAT data charges. Its four CloudWatch alarms add 0.40 USD per month.
 
-Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD). Date checked: 2026-12-17.
+Source: `docs/cost-estimate.md`, sections 1 and 2 (`ap-southeast-1`, on-demand, USD). Date checked: 2026-12-17.
 
 ## Pull request
 

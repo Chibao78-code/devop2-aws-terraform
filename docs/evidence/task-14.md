@@ -15,6 +15,8 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## Bootstrap plan and apply
 
+On the final code of `main`, the first deployment of `bootstrap/` (step 4 of the owner's checklist in `docs/evidence/task-16.md`) creates the roles and the boundary of this task, together with every other bootstrap resource. That first run uses local state and moves it to S3 afterwards (`docs/runbook.md`, "Bootstrap and state migration (Task 2)"); paste its lines here. The commands below are those of a later run, after the state move.
+
 ```text
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
 > $env:TF_VAR_budget_email = "<your email>"
@@ -24,7 +26,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-14.md)
+(Expected on the final code of main: "Plan: 43 to add, 0 to change, 0 to destroy." for the first deployment, the mock count in docs/evidence/task-16.md, "Resource counts"; "No changes." for a later run. docs/learning/task-14.md gives the numbers of the Task 14 branch.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -35,7 +37,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 - [ ] `devop2-workload-boundary` exists as a customer managed policy
 - [ ] `devop2-ci-apply-dev`, **Trust relationships**: one subject, `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:environment:dev`, with `StringEquals`
 - [ ] `devop2-ci-apply-prod`, **Trust relationships**: one subject, `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:environment:prod`, with `StringEquals`
-- [ ] Each apply role has `PowerUserAccess` as its only managed policy, and only the inline policies that `bootstrap/` defines
+- [ ] Each apply role has `PowerUserAccess` as its only managed policy, and exactly the three inline policies that `bootstrap/` defines: `manage-workload-roles`, `terraform-state` and `protect-bootstrap`
 
 ```text
 > aws iam get-role --role-name devop2-ci-apply-dev --query "Role.AssumeRolePolicyDocument.Statement[].Condition" --output json
@@ -141,25 +143,50 @@ Leave prod running from run 2. Keep `DEV_AUTO_APPLY` at `false` (or not set), th
 
 ## Teardown at the end of the session
 
-Tear prod down with `docs/runbook.md`, "Tear down prod (Task 11)", then dev with the "End-of-session checklist".
+Order: stop dev deployments, tear down prod, then dev (`docs/runbook.md`, "Turn dev deployments on and off", "Tear down prod (Task 11)" and "End-of-session checklist").
+
+**1. Stop dev deployments.** GitHub, **Settings**, **Secrets and variables**, **Actions**, tab **Variables**: set `DEV_AUTO_APPLY` to `false` before the teardown of dev. With `true`, the next merge rebuilds dev.
+
+**2. Tear down prod.** Follow `docs/runbook.md`, "Tear down prod (Task 11)", steps 1-5. prod keeps deletion protection on for `devop2-prod-alb`, so a plain terraform destroy deletes part of prod and then fails on the load balancer, which still bills. The block below repeats the commands of steps 1-4 of the runbook: sign in and initialize (1), turn the protection off through a saved plan (2), check that it is off (3), then tear down with the same override (4).
 
 ```text
+> $env:AWS_PROFILE = "devop2"
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\prod"
-> terraform destroy -var="alb_deletion_protection=false"
-(paste the "Destroy complete!" line)
+> terraform init -backend-config=backend.hcl
 
-> Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
-> terraform destroy
-(paste the "Destroy complete!" line)
+> terraform plan -var="alb_deletion_protection=false" -out=tfplan
+(paste the "Plan:" line; expected: Plan: 0 to add, 1 to change, 0 to destroy. Stop if anything else changes)
+> terraform apply tfplan
+(paste the "Apply complete!" line)
+
+> $lb = aws elbv2 describe-load-balancers --names devop2-prod-alb --query "LoadBalancers[0].LoadBalancerArn" --output text --region ap-southeast-1
+> aws elbv2 describe-load-balancer-attributes --load-balancer-arn $lb --query "Attributes[?Key=='deletion_protection.enabled'].Value" --output text --region ap-southeast-1
+(paste the output; expected: false. $lb holds the account ID: do not paste it)
+
+> terraform destroy -var="alb_deletion_protection=false"
+(paste the "Destroy complete!" line; expected: Resources: 45 destroyed.)
 ```
 
+Step 5 of the runbook: run its read-only checks that nothing of prod is left. Each prints nothing, except the load balancer command, which fails with `LoadBalancerNotFound`.
+
+**3. Tear down dev.**
+
+```text
+> Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+> terraform init -backend-config=backend.hcl
+> terraform destroy
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
+```
+
+- [ ] `DEV_AUTO_APPLY` was `false` before the teardown of dev
+- [ ] The deletion protection of `devop2-prod-alb` read `false` before the teardown of prod
+- [ ] The checks of step 5 of the runbook found nothing of prod
 - [ ] EC2 console: no load balancer and no running instance with the tag `Project = devop2`
 - [ ] VPC console: no NAT gateway in the Available state
-- [ ] `DEV_AUTO_APPLY` is `false`
 
 ## Cost note
 
-Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD). Date checked: 2026-12-17.
+Source: `docs/cost-estimate.md`, sections 1 and 2 (`ap-southeast-1`, on-demand, USD). Date checked: 2026-12-17.
 
 | Item | Price (USD) |
 |---|---|

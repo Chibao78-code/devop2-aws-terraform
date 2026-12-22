@@ -17,6 +17,8 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 The emails are set for this terminal only and are never written to a file.
 
+On the final code of `main`, the first deployment of `bootstrap/` (step 4 of the owner's checklist in `docs/evidence/task-16.md`) creates the key, the topic and the subscription of this task, together with every other bootstrap resource. That first run uses local state and moves it to S3 afterwards (`docs/runbook.md`, "Bootstrap and state migration (Task 2)"); paste its lines here. The commands below are those of a later run, after the state move.
+
 ```text
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
 > $env:TF_VAR_budget_email = "<your email>"
@@ -26,7 +28,7 @@ The emails are set for this terminal only and are never written to a file.
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-12.md)
+(Expected on the final code of main: "Plan: 43 to add, 0 to change, 0 to destroy." for the first deployment, the mock count in docs/evidence/task-16.md, "Resource counts"; "No changes." for a later run. docs/learning/task-12.md gives the numbers of the Task 12 branch.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -55,7 +57,7 @@ Click **Confirm subscription** in the email from AWS Notifications.
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-12.md)
+(Expected on the final code of main: "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty, or "No changes." when dev already runs in this session. 43 is the mock count in docs/evidence/task-16.md, "Resource counts". docs/learning/task-12.md gives the numbers of the Task 12 branch.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -191,7 +193,7 @@ Destroy `envs/dev` only; `bootstrap/` stays, with the key and the topic.
 
 ## Cost note
 
-Sources: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD), date checked 2026-12-17; KMS from https://aws.amazon.com/kms/pricing/, date checked 2026-12-21.
+Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD), which names the source of each price: the AWS price list files, date checked 2026-12-17, and https://aws.amazon.com/kms/pricing/ for the KMS rows, date checked 2026-12-22.
 
 | Item | Price (USD) |
 |---|---|
@@ -200,7 +202,7 @@ Sources: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD), 
 | SNS email notifications | to verify |
 | Cost allocation tags | to verify |
 
-The key costs 1 USD per month while `bootstrap/` keeps it. The four alarms cost 0.40 USD per month while an environment exists. `envs/dev` costs about 0.128 USD per hour while it runs (Task 9).
+The key costs 1 USD per month in its first year while `bootstrap/` keeps it; the automatic key rotation adds 1 USD per month at each of the first two rotations, so 2 USD in the second year and 3 USD from the third (`docs/cost-estimate.md`, sections 1 and 3). The four alarms cost 0.40 USD per month while an environment exists. `envs/dev` costs about 0.128 USD per hour while it runs (Task 9).
 
 ## Pull request
 

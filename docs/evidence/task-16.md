@@ -158,7 +158,7 @@ GitHub: **Settings**, **Secrets and variables**, **Actions**, tab **Variables**:
 
 ### 2. Tear down prod
 
-Follow `docs/runbook.md`, "Tear down prod (Task 11)", steps 1-4. A plain terraform destroy fails on the load balancer while deletion protection is on, so the protection goes off first, through a saved plan. Run `terraform state list` first: if it prints nothing, prod is already torn down; write that here and go to step 3.
+Follow `docs/runbook.md`, "Tear down prod (Task 11)": the block below has the commands of its steps 1-4, and "4. Check the account" below has the checks of its step 5. A plain terraform destroy fails on the load balancer while deletion protection is on, so the protection goes off first, through a saved plan. Run `terraform state list` first: if it prints nothing, prod is already torn down; write that here and go to step 3.
 
 ```text
 > $env:AWS_PROFILE = "devop2"
@@ -171,6 +171,9 @@ Follow `docs/runbook.md`, "Tear down prod (Task 11)", steps 1-4. A plain terrafo
 (paste the "Plan:" line; expected: Plan: 0 to add, 1 to change, 0 to destroy.)
 > terraform apply tfplan
 (paste the "Apply complete!" line)
+> $lb = aws elbv2 describe-load-balancers --names devop2-prod-alb --query "LoadBalancers[0].LoadBalancerArn" --output text --region ap-southeast-1
+> aws elbv2 describe-load-balancer-attributes --load-balancer-arn $lb --query "Attributes[?Key=='deletion_protection.enabled'].Value" --output text --region ap-southeast-1
+(paste the output; expected: false. $lb holds the account ID: do not paste it)
 > terraform destroy -var="alb_deletion_protection=false"
 (paste the "Destroy complete!" line; compare the count with "Resource counts")
 > terraform state list
@@ -222,7 +225,7 @@ Sources: the NAT gateway, Elastic IP, instance and load balancer commands are th
 
 ## Cost note
 
-After the cleanup, only `bootstrap/` remains. Sources: `docs/cost-estimate.md`, section 1 (checked 2026-12-17) and https://aws.amazon.com/kms/pricing/ (checked 2026-12-21).
+After the cleanup, only `bootstrap/` remains. Source: `docs/cost-estimate.md`, sections 1 and 3, which name the source of each price: the AWS price list files, checked 2026-12-17, and https://aws.amazon.com/kms/pricing/ for the KMS rows, checked 2026-12-22.
 
 | Item | Price (USD) |
 |---|---|
@@ -232,7 +235,7 @@ After the cleanup, only `bootstrap/` remains. Sources: `docs/cost-estimate.md`, 
 | SNS topic and email subscription | to verify |
 | AWS Budgets | to verify |
 
-Expected monthly cost after the cleanup: about 1 USD plus a few cents. The KMS key is most of it; it stays until the owner schedules its deletion with the runbook.
+Expected monthly cost after the cleanup: about 1 USD plus a few cents in the first year of the key. The KMS key is most of it; the automatic key rotation raises it to 2 USD per month in the second year and 3 USD from the third (`docs/cost-estimate.md`, section 3). It stays until the owner schedules its deletion with the runbook.
 
 ## Pull request
 
