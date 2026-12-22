@@ -1,0 +1,3 @@
+# The repository ignores node_modules/ everywhere. The release tests need a
+# node_modules/ folder in a fixture to show that the release leaves it out.
+!node_modules/

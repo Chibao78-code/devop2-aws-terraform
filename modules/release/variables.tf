@@ -20,11 +20,36 @@ variable "bucket_name" {
 
 variable "source_dir" {
   type        = string
-  description = "Folder of the app to package, for example \"$${path.root}/../../app\". Every file outside its test/ folder goes into the release."
+  description = "Folder of the app to package, for example \"$${path.root}/../../app\". Every file that matches none of var.excludes goes into the release."
 
   validation {
-    condition     = length([for f in fileset(var.source_dir, "**") : f if !startswith(f, "test/")]) > 0
-    error_message = "source_dir must contain at least one file outside its test/ folder."
+    condition = length(setsubtract(
+      fileset(var.source_dir, "**"),
+      flatten([for pattern in var.excludes : tolist(fileset(var.source_dir, pattern))]),
+    )) > 0
+    error_message = "source_dir must contain at least one file that matches none of the excludes."
+  }
+}
+
+variable "excludes" {
+  type        = list(string)
+  description = "fileset() patterns, relative to source_dir, of files left out of both the version and the zip. The default leaves out the tests, installed dependencies, every file or folder whose name starts with a dot (.env, .git, editor settings) and log files, so a working copy gives the same release as a clean checkout."
+  default = [
+    "test/**",
+    "node_modules/**",
+    "**/.*",
+    "**/.*/**",
+    "**/*.log",
+  ]
+
+  validation {
+    condition     = alltrue([for pattern in var.excludes : trimspace(pattern) != ""])
+    error_message = "excludes must not contain an empty pattern."
+  }
+
+  validation {
+    condition     = alltrue([for pattern in var.excludes : !strcontains(pattern, "\\")])
+    error_message = "excludes patterns use forward slashes; a backslash would match differently on Windows and Linux."
   }
 }
 

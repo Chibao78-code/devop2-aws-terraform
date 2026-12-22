@@ -1,5 +1,5 @@
 output "artifact_version" {
-  description = "Release version: the first 12 characters of a SHA-256 over the content of the app files outside test/. The same files give the same version on every machine."
+  description = "Release version: the first 12 characters of a SHA-256 over the content of the released app files (those that match none of var.excludes). The same files give the same version on every machine."
   value       = local.version
 }
 

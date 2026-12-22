@@ -49,7 +49,7 @@ output "alb_dns_name" {
 }
 
 output "app_version" {
-  description = "Version of the app release: the first 12 characters of a SHA-256 over the app files outside app/test/."
+  description = "Version of the app release: the first 12 characters of a SHA-256 over the released app files (everything in app/ except tests, dependencies, dotfiles and logs)."
   value       = module.release.artifact_version
 }
 

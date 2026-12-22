@@ -4,10 +4,26 @@ Packages the app as a zip and uploads it to the artifacts bucket, under a key th
 
 | Resource | Setting | Why |
 |---|---|---|
-| `local.files` | Every file under `source_dir` except `test/`, sorted, from `fileset()` | The tests stay in the repository and out of the release |
+| `local.files` | Every file under `source_dir` that matches none of `var.excludes`, sorted. `fileset()` lists all files, and `fileset()` with each pattern lists the excluded ones | The tests, installed dependencies, dotfiles and logs stay out of the release |
 | `local.version` | First 12 characters of `sha256()` over one `<path>:<filesha256(file)>` line per file | Depends only on file paths and content. Renaming a file also gives a new version |
-| `data.archive_file.app` | `type = "zip"`, `source_dir`, `excludes = ["test/**"]`, `output_file_mode = "0644"`, `output_path = "<output_dir>/app-<version>.zip"` | The archive provider sets every modification time in the zip to zero, and `output_file_mode` sets every file mode, so the zip is the same byte for byte across plans and machines |
+| `data.archive_file.app` | `type = "zip"`, `source_dir`, `excludes` = the exact paths of the excluded files, `output_file_mode = "0644"`, `output_path = "<output_dir>/app-<version>.zip"`; a precondition rejects an excluded path with a glob character | The zip holds exactly `local.files`. The archive provider sets every modification time in the zip to zero, and `output_file_mode` sets every file mode, so the zip is the same byte for byte across plans and machines |
 | `aws_s3_object.app` | `bucket = var.bucket_name`, `key = app/<environment>/app-<version>.zip`, `source` = the zip, `content_type = "application/zip"`, `create_before_destroy` | The key changes with the content. The new object is uploaded before the old one is removed |
+
+## Which files are released
+
+The version and the zip cover the files that are in `source_dir` on disk when the plan runs, not the files that Git tracks. Terraform cannot ask Git, so a file that exists only in one working copy would change the version there and ship to S3. The default `excludes` leave out what usually appears only in a working copy:
+
+| Pattern | Leaves out |
+|---|---|
+| `test/**` | The app tests |
+| `node_modules/**` | Dependencies installed by `npm install` (the app has none) |
+| `**/.*` | Every file whose name starts with a dot, at any depth: `.env`, `.npmrc`, editor settings |
+| `**/.*/**` | Every file inside a folder whose name starts with a dot: `.git/`, `.cache/` |
+| `**/*.log` | Log files |
+
+So CI, which works on a clean checkout, and the engineer's machine give the same version as long as `source_dir` holds no other untracked file. `git status app` before the plan shows whether it does. A file that is not in this list and not in Git (for example a `package-lock.json` written by `npm install`) still counts.
+
+Both the version and the zip use the same filter: the module lists the excluded files once with `fileset()` and passes their exact paths to `archive_file`. The provider matches `excludes` with its own glob library (doublestar v4), Terraform's `fileset()` with another one, so passing the patterns to both could make them disagree on an unusual name. The provider still reads each exact path as a pattern, so a precondition rejects an excluded path that holds `[`, `]`, `{`, `}`, `*`, `?` or a backslash.
 
 ## Why the version is not the hash of the zip
 
@@ -43,14 +59,15 @@ The zip is written during the plan. `output_dir` must be ignored by Git (`build/
 |---|---|---|---|
 | `environment` | `string` | | `dev` or `prod`. Part of the key |
 | `bucket_name` | `string` | | Name of the artifacts bucket (S3 naming rules) |
-| `source_dir` | `string` | | App folder. Must contain at least one file outside `test/` |
+| `source_dir` | `string` | | App folder. Must contain at least one file that matches none of `excludes` |
+| `excludes` | `list(string)` | `["test/**", "node_modules/**", "**/.*", "**/.*/**", "**/*.log"]` | `fileset()` patterns, relative to `source_dir`, left out of the version and the zip. No empty pattern, no backslash. A custom list replaces the default |
 | `output_dir` | `string` | | Folder for the zip. Not empty |
 
 ## Outputs
 
 | Name | Description |
 |---|---|
-| `artifact_version` | 12 hex characters computed from the app files |
+| `artifact_version` | 12 hex characters computed from the app files. Named `artifact_version` rather than `version`, to sit next to `artifact_key`; the environment roots output it as `app_version` |
 | `artifact_key` | `app/<environment>/app-<version>.zip`, read from the S3 object |
 | `artifact_bucket` | Bucket of the object, read from the S3 object |
 | `artifact_files` | Sorted list of the files in the release |
@@ -76,7 +93,9 @@ terraform init -backend=false
 terraform test
 ```
 
-The tests mock the AWS provider and run the archive provider for real; each run writes a zip into `tests/build/` (ignored by Git). The fixtures in `tests/fixtures/` are three small folders: `app_a`, `app_b` (other files in `test/` only) and `app_c` (one byte changed in `src/lib.js`). `tests/release.tftest.hcl` checks:
+The tests mock the AWS provider and run the archive provider for real; each run writes a zip into `tests/build/` (ignored by Git). The fixtures are small folders in `tests/fixtures/`. `tests/fixtures/.gitignore` re-includes `node_modules/`, which the repository ignores, so the `app_h` fixture keeps its `node_modules/` folder.
+
+`tests/release.tftest.hcl` uses `app_a`, `app_b` (other files in `test/` only) and `app_c` (one byte changed in `src/lib.js`), and checks:
 
 - that `artifact_key` is `app/dev/app-<12 hex>.zip`, that the S3 object uses that key, the `bucket_name` input, the zip and `application/zip`, and that the zip is written to `<output_dir>/app-<version>.zip` with mode `0644`;
 - the version formula, computed again in the test from the fixture files, and the sorted file list without `test/`;
@@ -86,3 +105,13 @@ The tests mock the AWS provider and run the archive provider for real; each run 
 - that `environment = "prod"` gives `app/prod/...` with the same version;
 - that the object sets neither `etag` nor `source_hash`;
 - that an unknown environment, an invalid bucket name, a folder without files and an empty `output_dir` are rejected.
+
+`tests/release_excludes.tftest.hcl` uses `app_a` and `app_h` (the files of `app_a` plus `node_modules/`, dotfiles, dot folders and `.log` files at the top level and in `src/`), and checks:
+
+- the default value of `excludes`;
+- that `app_h` releases the same three files as `app_a`, with the same version and the same zip;
+- that `archive_file` gets exactly the excluded file paths;
+- that a custom `excludes = ["test/**"]` releases every other file and changes the version and the zip;
+- that an empty pattern, a backslash, excludes that match every file, and an excluded path with a glob character (`app_i`) are rejected.
+
+`tests/release_edge_cases.tftest.hcl` was added by QA in the Task 7 review (`docs/qa/review-task-07.md`, section 5.2). With `app_d` to `app_g` it checks that a dotfile reaches neither the version nor the zip, that a nested `src/test/` folder reaches both, that a folder with only `test/` is rejected, and that prod gets the dev version.
