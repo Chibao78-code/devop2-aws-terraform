@@ -9,6 +9,14 @@ mock_provider "aws" {
     }
   }
 
+  # The app-iam module builds ARNs from the partition, and the provider
+  # rejects a policy ARN with a random partition.
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+
   # Under command = apply the provider checks that the listener receives real
   # ARNs, so the mock sets ARNs in the AWS format. 123456789012 is the example
   # account ID of the AWS documentation, not a real account.

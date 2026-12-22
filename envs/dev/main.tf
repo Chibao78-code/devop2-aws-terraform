@@ -53,3 +53,14 @@ module "release" {
   source_dir  = "${path.root}/../../app"
   output_dir  = "${path.root}/build"
 }
+
+# Instance role of the app: Session Manager and read access to the releases of
+# this environment only. The launch template uses the instance profile
+# (Task 9).
+module "app_iam" {
+  source = "../../modules/app-iam"
+
+  name_prefix           = local.name_prefix
+  environment           = var.environment
+  artifacts_bucket_name = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+}

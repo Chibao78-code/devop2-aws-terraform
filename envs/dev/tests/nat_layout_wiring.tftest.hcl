@@ -8,6 +8,14 @@ mock_provider "aws" {
       region = "ap-southeast-1"
     }
   }
+
+  # Added in Task 8: the app-iam module builds ARNs from the partition, and
+  # the provider rejects a policy ARN with a random partition.
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
 }
 
 # Added in Task 7: the root reads the artifacts bucket name from an SSM

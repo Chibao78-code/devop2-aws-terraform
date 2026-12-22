@@ -57,3 +57,13 @@ output "artifact_key" {
   description = "S3 key of the app release zip in the artifacts bucket, app/<env>/app-<version>.zip."
   value       = module.release.artifact_key
 }
+
+output "app_role_name" {
+  description = "Name of the IAM role of the app instances, devop2-<env>-app. The ARN is not an output because it contains the account ID."
+  value       = module.app_iam.role_name
+}
+
+output "app_instance_profile_name" {
+  description = "Name of the instance profile of the app instances, devop2-<env>-app."
+  value       = module.app_iam.instance_profile_name
+}
