@@ -767,13 +767,11 @@ function publishedProblems(file, text) {
   return problems;
 }
 
-// Findings of a QA review that wait for a fix, one entry per problem: the
-// missing final newline of the runbook (R16-09 of docs/qa/review-task-16.md).
-// Every problem not listed here fails the test, and so does an entry here
-// that is fixed: remove the entry together with the fix.
-const knownProblems = [
-  'docs/runbook.md: no final newline',
-];
+// Findings of a QA review that wait for a fix, one entry per problem. Empty:
+// R16-06, R16-07 and R16-09 of docs/qa/review-task-16.md are fixed. Every
+// problem not listed here fails the test, and so does an entry here that is
+// fixed: remove the entry together with the fix.
+const knownProblems = [];
 
 test('QA: the published files hold no internal reference, account ID, email or secret, use LF, and are ASCII outside the learning notes', () => {
   const problems = [];
