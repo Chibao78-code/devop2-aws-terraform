@@ -346,3 +346,152 @@ Teardown at the end of the session:
 
 - [ ] Prod torn down with "Tear down prod (Task 11)", then dev with the "End-of-session checklist"; no load balancer, no running instance and no available NAT gateway with `Project = devop2`.
 - [ ] `DEV_AUTO_APPLY` is `false`.
+
+## 9. Round 2 (2026-12-22): fixes for R14-01 to R14-07
+
+| Item | Value |
+|---|---|
+| Reviewer | Tester agent (`tester`) |
+| Commits reviewed | `git diff 79535ce..HEAD`, 4 commits, 9 files, 541 insertions, 54 deletions: `47cbb6c` (BA: `docs/backlog/task-13.md`, R14-07), `e1baac4` (R14-01: `cd.yml`, `app/test/cd-workflow.test.js`), `5a18039` (R14-04: `bootstrap/main.tf`, `bootstrap/tests/ci_apply.tftest.hcl`), `27be9fb` (ADR 0005, ADR 0006, `docs/learning/task-14.md`, `docs/runbook.md`). HEAD was `27be9fb`; `git status --short` was empty before QA started. |
+| Sections 1-8 | Not changed; they describe round 1 at `d6a1e7d`. Line numbers in this section refer to `27be9fb`. |
+| Tools | As in round 1. The tech lead parsed `cd.yml` with PyYAML (valid, ASCII only); the tester did not run Python. |
+
+### 9.1 Commands and main output
+
+```text
+PS> $env:TF_PLUGIN_CACHE_DIR = 'C:\Users\a\Downloads\New folder\devop2-aws-terraform\.terraform\plugin-cache'; powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check.ps1
+...
+PASS  terraform test (envs/prod)
+PASS  tflint --init
+PASS  tflint --recursive
+PASS  checkov
+PASS  node --test (app)
+
+All checks passed.
+(exit code 0; run before and after the QA test of 9.6)
+
+PS bootstrap> terraform test -no-color
+...
+  run "protect_bootstrap_denies_the_account_level_settings"... pass
+...
+Success! 89 passed, 0 failed.          (82 + 6 QA runs of round 1 + 1 new run, as the learning note says)
+
+PS app> node --test
+ℹ tests 119
+ℹ pass 119
+ℹ fail 0                               (112 as the learning note says, + 7 in qa-task14-cd-conditions.test.js)
+
+PS> checkov --config-file .checkov.yaml --compact --quiet
+Passed checks: 179, Failed checks: 0, Skipped checks: 28   (as round 1: no new skip)
+
+PS> checkov -d .github --framework github_actions --compact --quiet
+Passed checks: 196, Failed checks: 0, Skipped checks: 0
+```
+
+Other checks on `git diff 79535ce..HEAD`: `-G(D-[0-9]{2}|plan[.]md|handoff[.]md|[Dd]ecision [0-9])` and `-G[0-9]{12}` list no file; the positive control `-G(UpdateOpenIDConnectProvider[^T]|1234-5678)` lists 6 files. `git log -S` finds `aws_ce_cost_allocation_tag` only in `bootstrap/` commits and `aws_s3_account_public_access_block` nowhere, so no root needs the two new account-level actions.
+
+### 9.2 R14-01: the job conditions, case by case
+
+Code: `plan-prod` `needs: deploy-dev` at `.github/workflows/cd.yml:158`, `if` at `:159-165`; `deploy-prod` `needs: plan-prod` at `:328`, `if` at `:329-335`.
+
+GitHub documentation, read 2026-12-22:
+
+- [Expressions, status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions): "A default status check of `success()` is applied unless you include one of these functions"; `cancelled()` "Returns `true` if the workflow was canceled"; for `always()`, "If you want to run a job or step regardless of its success or failure, use the recommended alternative: `if: ${{ !cancelled() }}`".
+- [Workflow syntax, `jobs.<job_id>.needs`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds): "If a job fails or is skipped, all jobs that need it are skipped unless the jobs use a conditional expression that causes the job to continue. If a run contains a series of jobs that need each other, a failure or skip applies to all jobs in the dependency chain from the point of failure or skip onwards."
+- [Contexts, `needs`](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#needs-context): only direct dependencies; `needs.<job_id>.result` is `success`, `failure`, `cancelled` or `skipped`; `needs.<job_id>.outputs.<output name>` is a string.
+- [Expressions, operators](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#operators): strings compare without case; operands of different types are turned into numbers.
+
+Both conditions start with `!cancelled()`, a status check function, so no `success()` is added, and each one checks the result of its only direct need. `has_changes` is `${{ steps.plan.outputs.has_changes == 'true' }}`, which GitHub turns into the string `true` or `false`.
+
+| # | Case | `deploy-dev` | `plan-prod` | `deploy-prod` | Expected (backlog) | Round 1 | Now |
+|---|---|---|---|---|---|---|---|
+| 1 | Push, prod state empty, `DEV_AUTO_APPLY=true` | success | success, "skipped: prod state is empty", `has_changes` `false` | skipped | skipped | pass | pass |
+| 2 | Push, prod state empty, `DEV_AUTO_APPLY` off | skipped | success, same message | skipped | skipped | pass | pass |
+| 3 | Push, prod deployed with changes, `DEV_AUTO_APPLY=true` | success | success, `true` | waits | waits | pass | pass |
+| 4 | Push, prod deployed with changes, `DEV_AUTO_APPLY` off | skipped | success, `true` | **waits** | waits | fail | **pass** |
+| 5 | Push, prod deployed, no change (switch on or off) | success or skipped | success, `false` | skipped | skipped | pass | pass |
+| 6 | Manual run, prod state empty, `DEV_AUTO_APPLY=true` | success | success, full create, `true` | waits | waits | pass | pass |
+| 7 | Manual run, prod state empty, `DEV_AUTO_APPLY` off | skipped | success, full create, `true` | **waits** | waits | fail | **pass** |
+| 8 | Manual run on another branch | skipped | skipped | skipped | skipped | pass | pass |
+| 9 | `deploy-dev` fails | failure | skipped | skipped | skipped | pass | pass |
+| 10 | Run cancelled during `deploy-dev` | cancelled | skipped (`!cancelled()` false) | skipped | skipped | pass | pass |
+| 11 | Run cancelled during `plan-prod` | any | cancelled | skipped | skipped | pass | pass |
+| 12 | `plan-prod` fails after it wrote `has_changes` (for example a missing `PLAN_ENCRYPTION_KEY`) | any | failure | skipped (`result == 'success'` false) | skipped | pass | pass |
+| 13 | `deploy-dev` cancelled alone: a pending job that a newer run's job replaces in the concurrency group `cd-dev` ([concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)) | cancelled | skipped (result is not `success` or `skipped`) | skipped | skipped | pass only if `cancelled()` is true then (not documented) | pass either way |
+| 14 | Repository variables not set | skipped | skipped | skipped | skipped | pass | pass |
+
+Result: **R14-01 is fixed.** Cases 4 and 7, the two failures of round 1 (2.5), now reach the review gate; no case that was right before changed. Case 13 is a small extra gain: the round-1 `!failure() && !cancelled()` of `plan-prod` would have planned prod after a `deploy-dev` that was cancelled alone, if `cancelled()` stays false when only a job is cancelled; the explicit result check skips it whatever `cancelled()` returns. The comments at `cd.yml:147-157` and `:321-327`, ADR 0006 (`:54`, `:56`, `:57`), the runbook table (`docs/runbook.md:133-135`) and the learning note describe the new rule correctly. The runbook explains a red `deploy-dev` (`:190`) but not case 13 (R14-10).
+
+### 9.3 The evaluator in `app/test/cd-workflow.test.js`
+
+Read: `app/test/cd-workflow.test.js:402-697` (`tokenize`, `evaluate`, `needsOf`, `ancestorsOf`, `simulate` and 5 tests), and the exact condition strings in the tests "plan-prod plans with the read-only role ..." and "deploy-prod waits in the prod environment ...".
+
+| Point | Model in the dev's test | GitHub documentation | Conclusion |
+|---|---|---|---|
+| Default `success()` | Added when the expression has no call to `success`, `always`, `cancelled`, `failure` | Same | Correct |
+| `success()` of a job | Every ancestor (direct or not) has `success` | The chain rule of `needs` | Correct; the test "the simulation reproduces the skip through the chain ..." reproduces R14-01 with the round-1 condition |
+| `failure()` | Some ancestor has `failure` | "returns `true` if any ancestor job fails" | Correct |
+| `cancelled()` | Some ancestor ended `cancelled` | "if the workflow was canceled" | Same results while a cancelled job means a cancelled run, which is what the scenarios mean ("cancelled means the run was cancelled during that job"). A job cancelled alone (case 13) is not modelled. No effect on the current conditions, because they also check `needs.<job>.result` |
+| `needs` | Direct needs only | Same | Correct |
+| `==`, `!=` | `String(a).toLowerCase() === String(b).toLowerCase()` | Case-insensitive for strings; different types are turned into numbers (`true == 'true'` is false) | Same results for `cd.yml`, where every operand is a string (contexts, outputs, literals); would differ for a Boolean or number literal |
+| Precedence, `!`, parentheses | `!` above `==` above `&&` above `||` | Operator table | Correct; self-test "the expression evaluator follows the operators ..." |
+| `has_changes` | An input of the scenario (`prodChanges`) | The state step, the plan step condition and the output expression decide it | Not evaluated from `cd.yml`; "prod torn down" and "no prod change" are the same input. The dev's test "plan-prod skips the plan on an empty prod state, except in a manual run" reads that logic as text |
+
+No assertion of the dev's tests claims something that the documentation contradicts, and every expected result matches the backlog. The simplifications are R14-08 (info); the QA test of 9.6 covers them.
+
+### 9.4 R14-02 to R14-07
+
+| ID | Fix | Check | Status |
+|---|---|---|---|
+| R14-02 (minor) | ADR 0006 `:36` (the prefix limits IAM only), `:65` (new Consequence "Dev and prod share one account", with `elasticloadbalancing:ModifyLoadBalancerAttributes`, the two ways to close it, and what limits it today), Alternatives (one account per environment); learning note, paragraph "Dev và prod chung một account" and interview question 3 | Read; matches round 1 (2.3, row 8) | Fixed |
+| R14-03 (info) | ADR 0006 `:68`: role paths, no escalation, uniqueness of names across paths "to verify", the optional Deny on paths other than `/` | Read | Documented; no code change (optional in round 1) |
+| R14-04 (info) | `bootstrap/main.tf`, `protect-bootstrap`: `kms:CreateGrant`, `kms:RetireGrant`, `kms:RevokeGrant` in `DenyAlertKeyChanges` (`:719-737`); `iam:UpdateOpenIDConnectProvider` in `DenyOidcProviderChanges` (`:808-825`); new `DenyAccountPublicAccessBlockChanges` with `s3:PutAccountPublicAccessBlock` on `"*"` (`:826-838`) and `DenyCostAllocationTagChanges` with `ce:UpdateCostAllocationTagsStatus` on `"*"` (`:839-847`). Tests: `ci_apply.tftest.hcl`, runs `protect_bootstrap_holds_only_plain_deny_statements` (9 statements; `"*"` only for the two account-level actions, alone in their statement), `protect_bootstrap_denies_changes_to_the_alerts_the_parameter_and_the_budget` (grant actions), `protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider` (Update action; no IAM statement on `"*"`), new `protect_bootstrap_denies_the_account_level_settings` (exact actions; no match with `s3:PutBucketPublicAccessBlock`, object actions, `s3:ListBucket`, `ce:GetCostAndUsage`). QA runs `qa_no_deny_statement_has_a_condition` and `qa_no_deny_blocks_the_reads_of_the_roots` still pass with the new statements | Action names checked in the Service Authorization Reference (below) | Fixed. `kms:TagResource` and `kms:UntagResource` were not added; accepted, because the key policy (`bootstrap/main.tf:72-99`) has no tag condition |
+| R14-05 (info) | ADR 0006 `:67`: a boundary role can trust any principal, the dev role can read `app/prod/*` through one, the risk and the per-environment boundary that would close it | Read | Accepted and documented |
+| R14-06 (info) | Runbook `:176` (approve within one day, then run again) and `:179` (concurrency behavior "to verify"); ADR 0006 `:71`, `:73`; learning note, step 6.4 | Read | Documented; the concurrency behavior stays for the PO's first case with two merges (section 8) |
+| R14-07 (info) | ADR 0005 `:33` and `docs/backlog/task-13.md:45` describe the pattern `[0-9]{4}-?[0-9]{4}-?[0-9]{4}` and the form `1234-5678-9012` | `git diff <empty tree> HEAD --stat "-G(every 12-digit\|run of 12 digits\|every run of 12)"` lists only `docs/qa/review-task-13.md` and this file, which are records | Fixed |
+
+Action names for R14-04 (Service Authorization Reference and S3 User Guide, read 2026-12-22):
+
+- [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html): `UpdateOpenIDConnectProvider` exists ("update the context provider and IAM Identity Center configuration of an existing IAM OpenID Connect (OIDC) provider resource"), resource type `oidc-provider*`, access level Write. With it the Deny names every write on `oidc-provider` except the create action.
+- [AWS KMS](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awskeymanagementservice.html): `CreateGrant` ("You can use grants to add permissions without changing the key policy or IAM policy"), `RetireGrant` and `RevokeGrant`, each with resource type `key*`, access level Permissions management.
+- [Amazon S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html): the only actions whose name contains `AccountPublicAccessBlock` are `GetAccountPublicAccessBlock` and `PutAccountPublicAccessBlock`; both list no resource type. **There is no action `s3:DeleteAccountPublicAccessBlock`.** The [S3 User Guide, "Account operations and permissions"](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) maps the account-level `DeletePublicAccessBlock` and `PutPublicAccessBlock` to `s3:PutAccountPublicAccessBlock`, and says the `Resource` of account operations must be `"*"`. So the one Deny blocks both turning off and removing the setting.
+- [AWS Cost Explorer Service](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awscostexplorerservice.html): `UpdateCostAllocationTagsStatus` lists no resource type, so `"*"` is right. The table of API operations maps this operation to two IAM actions, `ce:UpdateCostAllocationTagsStatus` and `aws-portal:ModifyBilling` (R14-11).
+
+### 9.5 New findings
+
+| ID | Severity | File and line | Finding | Recommendation |
+|---|---|---|---|---|
+| R14-08 | info | `app/test/cd-workflow.test.js:402-697` | The dev's evaluator compares with `String()` instead of GitHub's loose equality, models `cancelled()` as "an ancestor ended cancelled", and takes `has_changes` as an input instead of evaluating the state step, the plan step condition and the output expression. None of this changes a result for the current `cd.yml` (9.3). | None. `app/test/qa-task14-cd-conditions.test.js` evaluates the same conditions with the documented coercions, a job cancelled alone, and `has_changes` from `cd.yml`. |
+| R14-09 | info | `docs/learning/task-14.md:46`, `:56` | "Sửa từ QA Task 14 (`docs/qa/review-task-14.md`, vòng 3)" and "Sau vòng 3": the QA review has round 1 (sections 1-8) and this round 2; "vòng 3" is the dev's own count. The total `node --test` 112 is right for the dev's commit; with the 7 QA tests of round 2 it is 119. | At the start of the next task: write "QA vòng 1" (or drop the round), and update the total if the note keeps totals. |
+| R14-10 | info | `docs/runbook.md:190` | The runbook explains that a red `deploy-dev` skips `plan-prod` and `deploy-prod`. A `deploy-dev` that the concurrency group `cd-dev` cancels (case 13) also skips both jobs of that run; the newer run carries the later commit, so nothing is lost, but the PO may wonder why prod was not planned. | Optional: one sentence in the same bullet. |
+| R14-11 | info | `bootstrap/main.tf:839-847` | The Cost Explorer table of API operations lists `aws-portal:ModifyBilling` next to `ce:UpdateCostAllocationTagsStatus` for `UpdateCostAllocationTagsStatus`. If the call needs both, the Deny is enough; if an account still evaluates only the legacy `aws-portal` action, it is not, and `PowerUserAccess` allows `aws-portal:*`. Not resolved from the documentation. The impact is low: the tag status changes cost reports only, not the alarms or the budget. | None required. Optional: the simulator step in 9.7, or a Deny of `aws-portal:ModifyBilling` on `"*"` (no deployment changes billing settings). |
+
+### 9.6 QA test added
+
+| File | Tests | Covers |
+|---|---|---|
+| `app/test/qa-task14-cd-conditions.test.js` | 7: "QA evaluator: the documented operators, coercions and the default success()"; "QA: cd.yml is read as the job chain deploy-dev, plan-prod, deploy-prod"; "QA: every combination of trigger, branch, switch, prod state, job outcome and variables matches the backlog"; "QA: the cases of R14-01, one by one"; "QA: a job cancelled alone (for example by the concurrency group) starts no later job, whatever cancelled() returns"; "QA: has_changes is the string true only when the plan step ran and found changes"; "QA positive control: the conditions before the fix break the backlog in the R14-01 cases" | An evaluator written apart from the dev's, with GitHub's loose equality, falsy values, string casts and the default `success()`. It reads the three job conditions, the `needs`, the plan step condition and the `has_changes` output expression from `cd.yml`, models only the bash of the state step, and compares 3840 combinations (push or manual run; `main` or another branch; `DEV_AUTO_APPLY` `true`, `TRUE`, `false` or unset; prod empty, unchanged or changed; `deploy-dev` and `plan-prod` succeed, fail, end with a cancelled run or are cancelled alone; each variable unset; `cancelled()` true or false after a job-only cancel) with expectations written from the backlog. The positive control runs the round-1 conditions (from `79535ce`) and requires that every difference is either R14-01 (cases 4 and 7 of 9.2) or case 13 |
+
+The file passes on the current code (`node --test test/qa-task14-cd-conditions.test.js`: 7 pass, 0 fail). Its positive control shows it fails for the round-1 conditions. No code change was needed. Scratch files: none in this round; the two files listed in section 7 no longer exist.
+
+### 9.7 Additions to the PO checklist (section 8)
+
+The note "Do the prod steps only after R14-01 is fixed" no longer applies: R14-01 is fixed by reading and by tests. The live proof is the step of section 8 that builds prod by a manual run with `DEV_AUTO_APPLY` **off**, which stays as written. Add:
+
+- [ ] With prod deployed and `DEV_AUTO_APPLY=false`, merge a pull request that changes prod (case 4 of 9.2). Expected: `deploy-dev` **Skipped**, `plan-prod` green with a `Plan:` line that has changes, `deploy-prod` **Waiting** with **Review deployments**. If it shows **Skipped**, stop and report. Approve it, or reject it if prod should not change (rejecting changes nothing in AWS).
+- [ ] Policy simulation for R14-04 (read-only; account ID masked in the evidence), with the role ARN of `devop2-ci-apply-dev`:
+  - `aws iam simulate-principal-policy --policy-source-arn <dev role ARN> --action-names s3:PutAccountPublicAccessBlock ce:UpdateCostAllocationTagsStatus --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output text`: both `explicitDeny`.
+  - The same command with `--action-names kms:CreateGrant --resource-arns <alert key ARN>`: `explicitDeny`.
+  - The same command with `--action-names iam:UpdateOpenIDConnectProvider --resource-arns <OIDC provider ARN>`: `explicitDeny`.
+  - For the record (R14-11): `--action-names aws-portal:ModifyBilling`: note the decision; `allowed` is expected and is no failure of this task.
+- [ ] After two merges a few minutes apart with `DEV_AUTO_APPLY=true` (optional, case 13): if the older run's `deploy-dev` shows **Cancelled**, its `plan-prod` and `deploy-prod` are **Skipped**, and the newer run plans prod.
+
+### 9.8 Not checked in round 2, and why
+
+- GitHub itself: whether `cancelled()` is true after a job-only cancel, and whether a `deploy-prod` that waits for review holds the concurrency group `cd-prod`. The conditions do not depend on the first (9.2, case 13); the second is in the PO checklist (section 8).
+- The IAM policy simulator for the new Deny statements (no AWS credentials for the tester); in 9.7.
+- Whether `UpdateCostAllocationTagsStatus` needs both IAM actions (R14-11).
+- Mutations of `cd.yml` and `bootstrap/main.tf` (the tester may not edit them); the dev's mutations are in the learning note ("Thu pha"), and the positive control of 9.6 runs the round-1 conditions instead.
+- `pwsh` 7 and PyYAML: not on the tester's command list (the tech lead parsed `cd.yml` with PyYAML).
+
+Conclusion of round 2: R14-01 (major) and R14-02 (minor) are fixed; R14-03 to R14-07 are fixed or documented as the round-1 recommendations allowed; the new findings R14-08 to R14-11 are info only. **VERDICT: PASS**
