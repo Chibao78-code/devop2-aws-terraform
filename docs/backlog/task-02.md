@@ -39,8 +39,8 @@ As a DevOps engineer, I want Terraform state in a protected S3 bucket with locki
   - Output: `state_bucket_name`.
   - Lock file with hashes for `windows_amd64` and `linux_amd64` (`terraform providers lock`).
 - State migration:
-  - After the first apply with local state, add `backend "s3"` with the real bucket name, `key = "bootstrap/terraform.tfstate"`, the region, `use_lockfile = true` and `encrypt = true`.
-  - The engineer runs `terraform init -migrate-state` and answers yes.
+  - After the first apply with local state, uncomment `backend "s3"` (`key = "bootstrap/terraform.tfstate"`, the region, `use_lockfile = true` and `encrypt = true`). The bucket name is not written in the code: it goes into a local `backend.hcl` file (ignored by Git) and is passed with `-backend-config=backend.hcl`.
+  - The engineer runs `terraform init -migrate-state -backend-config=backend.hcl` and answers yes.
   - After checking that the remote state works, the engineer deletes the local `terraform.tfstate*` files.
 - `docs/runbook.md`: how to apply bootstrap and migrate its state, and the credential fallback for Terraform (`aws configure export-credentials --profile devop2 --format powershell | Invoke-Expression`).
 - ADR 0002: S3 backend with `use_lockfile`. It records the rejected alternatives: DynamoDB locking, which is deprecated, and HCP Terraform.

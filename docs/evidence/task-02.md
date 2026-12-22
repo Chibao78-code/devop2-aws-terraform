@@ -32,7 +32,7 @@ Mask the 12-digit account ID (for example `1234********`) before committing this
 ## State migration
 
 ```text
-> terraform init -migrate-state
+> terraform init -migrate-state -backend-config=backend.hcl
 (paste the output)
 
 > terraform state list
@@ -48,7 +48,7 @@ Mask the 12-digit account ID (for example `1234********`) before committing this
 
 ## Budget
 
-- [ ] `devop2-monthly-cost` visible in Billing and Cost Management, Budgets: 20 USD, two alerts
+- [ ] `devop2-bootstrap-monthly-budget` visible in Billing and Cost Management, Budgets: 20 USD, two alerts
 
 ## Pull request
 

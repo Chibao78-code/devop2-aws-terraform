@@ -24,5 +24,5 @@ Các bước cần bạn làm (apply, migrate state, demo lock, tạo issue, rul
 
 ## Task 5: security groups
 
-- [ ] 9. `modules/security`: SG cho ALB và app, mỗi rule là một resource, không có SSH, test.
-- [ ] 10. Nối security groups vào `envs/dev`, thêm `CKV_AWS_260` vào ADR 0007, learning note và khung evidence; `scripts/check.ps1` chạy đủ mọi bước và pass.
+- [x] 9. `modules/security`: SG cho ALB và app, mỗi rule là một resource, không có SSH, test.
+- [x] 10. Nối security groups vào `envs/dev`, thêm `CKV_AWS_260` vào ADR 0007, learning note và khung evidence; `scripts/check.ps1` chạy đủ mọi bước và pass. Tester PASS ngày 2026-12-22 (`docs/qa/review-task-05.md`).
