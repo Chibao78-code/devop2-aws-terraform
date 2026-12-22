@@ -44,7 +44,7 @@ Sửa từ QA Task 13 (commit ghi `task 13`):
 
 Kết quả test trên máy: `bootstrap` ra `Success! 82 passed, 0 failed.` (66 sau QA Task 13, cộng 1 run của R13-05 và 15 run của Task 14); `envs/dev` 26 passed (25 + 1); `envs/prod` 12 passed; `modules/app-iam` 38 passed; `node --test` 101 passed (84 + 1 + 16).
 
-Sửa từ QA Task 14 (`docs/qa/review-task-14.md`, vòng 3):
+Sửa từ QA Task 14 (`docs/qa/review-task-14.md`, vòng 2):
 
 | ID | Sửa |
 |---|---|
@@ -54,7 +54,7 @@ Sửa từ QA Task 14 (`docs/qa/review-task-14.md`, vòng 3):
 | R14-03, R14-05, R14-06 | Ghi vào Consequences của ADR 0006; runbook ghi hạn duyệt 1 ngày |
 | R14-07 | ADR 0005 mô tả đúng `sed`: che 12 chữ số liền và dạng `1234-5678-9012` |
 
-Sau vòng 3: `bootstrap` 89 passed (82, cộng 6 run QA, cộng 1 run mới); `node --test` 112 passed (101, cộng 6 test QA, cộng 5 test mới).
+Sau vòng 2: `bootstrap` 89 passed (82, cộng 6 run QA, cộng 1 run mới); `node --test` 112 passed (101, cộng 6 test QA, cộng 5 test mới). Tester thêm 7 test ở vòng 2 (`app/test/qa-task14-cd-conditions.test.js`), nên tổng là 119.
 
 ## Bạn cần làm
 
@@ -207,7 +207,7 @@ Nếu job lỗi, xem runbook mục "CD deployments (Task 14)", phần "If a job 
 
 - Deny cấp bucket dùng ARN của bucket (`arn:aws:s3:::devop2-tfstate-...`), không có `/*`. Action cấp bucket (`s3:PutBucketPolicy`, `s3:PutBucketVersioning`...) được xét trên ARN bucket; action cấp object (`s3:PutObject`) được xét trên ARN object (`.../app/dev/app-<hash>.zip`). Vì vậy Deny chặn cài đặt của bucket mà release và state vẫn ghi được.
 - Một số API dùng chung một action: xóa lifecycle cần `s3:PutLifecycleConfiguration`, gỡ public access block cần `s3:PutBucketPublicAccessBlock` (Service Authorization Reference của S3). Chặn đúng tên action thì chặn được cả việc xóa. Ở cấp tài khoản cũng vậy: gỡ S3 Block Public Access của account cần `s3:PutAccountPublicAccessBlock`; S3 không có action xóa riêng.
-- Có action không gắn với resource nào: `s3:PutAccountPublicAccessBlock` (cài đặt của cả account) và `ce:UpdateCostAllocationTagsStatus` (bật, tắt cost allocation tag). Service Authorization Reference không ghi resource type cho chúng, nên `Resource` phải là `"*"`. Đặt chúng trong statement riêng, chỉ có đúng action đó, để `"*"` không lan sang action khác; test kiểm điều này.
+- Có action không gắn với resource nào: `s3:PutAccountPublicAccessBlock` (cài đặt của cả account) và `ce:UpdateCostAllocationTagsStatus` (bật, tắt cost allocation tag). Service Authorization Reference không ghi resource type cho chúng, nên `Resource` phải là `"*"`. Đặt chúng trong statement riêng, chỉ có đúng action đó, để `"*"` không lan sang action khác; test kiểm điều này. Statement của cost allocation tag có thêm `aws-portal:ModifyBilling`, action billing đời cũ mà AWS ghi cùng `ce:UpdateCostAllocationTagsStatus` cho lời gọi API này (R14-11, sửa ở đầu Task 15).
 - Grant của KMS (`kms:CreateGrant`) cho một principal khác dùng key mà không cần sửa key policy. Vì vậy chặn `PutKeyPolicy` thôi chưa đủ; Deny có cả `CreateGrant`, `RetireGrant`, `RevokeGrant`.
 
 **Dev và prod chung một account.** Deny trên `prod/*` và `app/prod/*` giữ role dev xa state và release của prod; tiền tố tên giữ nó xa role IAM của prod. Nhưng `PowerUserAccess` vẫn cho role dev sửa hay xóa VPC, ALB (kể cả tắt deletion protection), ASG, launch template và alarm của prod. Hiện tại thứ giới hạn việc này là: trust policy chỉ cho job trong environment `dev` lấy role dev, environment `dev` chỉ nhận branch `main`, và mọi thay đổi vào `main` qua PR có review. Muốn chặt hơn: tách dev và prod ra 2 account bằng AWS Organizations (cách doanh nghiệp hay dùng), hoặc thêm Deny cho role dev trên tài nguyên có tag `Environment = prod` (khóa điều kiện `aws:ResourceTag/Environment`). Cách thứ hai phải kiểm từng dịch vụ xem action nào hỗ trợ khóa đó, và không chặn được action tạo mới. Chưa làm ở task này (ADR 0006).
@@ -310,9 +310,9 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
 | `bootstrap/main.tf`: Deny cấp bucket đổi thành `<bucket>/*` | Run `protect_bootstrap_denies_the_settings_of_both_buckets` fail (2 assert) |
 | `bootstrap/main.tf`: thêm `s3:PutObject*` vào Deny cấp bucket | Run `deploy_roles_still_write_their_release_and_state` fail |
 | `bootstrap/main.tf`: Deny IAM đổi từ `role/devop2-ci-*` thành `role/devop2-*` | Run `protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider` fail (2 assert: sai resource, và chặn cả `devop2-<env>-app`) |
-| `cd.yml` (vòng 3, viết test trước): điều kiện cũ của `plan-prod` và `deploy-prod` | 4 test JS fail, trong đó trường hợp "push, prod changes, DEV_AUTO_APPLY false": `deploy-prod` ra `skipped` thay vì `success` |
+| `cd.yml` (vòng 2, viết test trước): điều kiện cũ của `plan-prod` và `deploy-prod` | 4 test JS fail, trong đó trường hợp "push, prod changes, DEV_AUTO_APPLY false": `deploy-prod` ra `skipped` thay vì `success` |
 | `cd.yml`: `plan-prod` nhận `needs.deploy-dev.result == 'failure'` thay cho `'skipped'` | 3 test JS fail, trong đó "a failed or cancelled deploy-dev stops plan-prod" |
-| `bootstrap/main.tf` (vòng 3, viết test trước): chưa có các Deny mới | `Failure! 85 passed, 4 failed.`, đúng bằng số run đã sửa hoặc thêm (output dài, tên từng run fail không được ghi lại) |
+| `bootstrap/main.tf` (vòng 2, viết test trước): chưa có các Deny mới | `Failure! 85 passed, 4 failed.`, đúng bằng số run đã sửa hoặc thêm (output dài, tên từng run fail không được ghi lại) |
 
 **Checkov.** Quét Terraform ở gốc repo: 179 passed, 0 failed, 28 skipped (trước task này 122, 0, 25). Lần đầu, boundary viết bằng biểu thức `for` và Checkov báo pass; khi viết các statement ra từng dòng, Checkov đọc được và báo 3 check trên boundary: `CKV_AWS_288`, `CKV_AWS_290`, `CKV_AWS_355`. Cả ba coi mọi `aws_iam_policy` là policy cấp quyền, trong khi boundary không cấp quyền gì; các action đó chép từ `AmazonSSMManagedInstanceCore`. Agent skip có lý do (ADR 0007). Checkov không báo gì về `PowerUserAccess`, quyền IAM của role triển khai hay `protect-bootstrap`: các inline policy qua mọi check IAM. Quét GitHub Actions (`checkov -d .github --framework github_actions`): 196 passed, 0 failed, 0 skipped; `CKV_GHA_7` pass vì lần chạy tay không có input. Bước quét này không nằm trong `scripts/check.ps1`.
 
