@@ -1,5 +1,6 @@
-# Environment root: it only calls modules. Every difference between
-# environments lives in terraform.tfvars, so prod can reuse these files as is.
+# Environment root: it only calls modules, plus a data source that reads what
+# bootstrap/ publishes. Every difference between environments lives in
+# terraform.tfvars, so prod can reuse these files as is.
 
 locals {
   # Resource names follow devop2-<env>-<component>, for example devop2-dev-vpc.
@@ -34,4 +35,20 @@ module "alb" {
   security_group_id   = module.security.alb_sg_id
   app_port            = var.app_port
   deletion_protection = var.alb_deletion_protection
+}
+
+# The artifacts bucket is created by bootstrap/, which writes its name into
+# this parameter (decision D-02). insecure_value keeps the name readable in
+# the plan; value is always marked sensitive.
+data "aws_ssm_parameter" "artifacts_bucket" {
+  name = "/devop2/artifacts-bucket-name"
+}
+
+module "release" {
+  source = "../../modules/release"
+
+  environment = var.environment
+  bucket_name = data.aws_ssm_parameter.artifacts_bucket.insecure_value
+  source_dir  = "${path.root}/../../app"
+  output_dir  = "${path.root}/build"
 }

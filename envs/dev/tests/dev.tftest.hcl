@@ -27,6 +27,15 @@ mock_provider "aws" {
   }
 }
 
+# The release module reads the artifacts bucket name from this parameter
+# (Task 7). A fixed value instead of a random mock string.
+override_data {
+  target = data.aws_ssm_parameter.artifacts_bucket
+  values = {
+    insecure_value = "devop2-artifacts-abc123"
+  }
+}
+
 run "dev_network" {
   command = plan
 

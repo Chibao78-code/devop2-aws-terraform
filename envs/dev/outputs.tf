@@ -47,3 +47,13 @@ output "alb_dns_name" {
   description = "Public DNS name of the load balancer. The site is at http://<alb_dns_name>/."
   value       = module.alb.alb_dns_name
 }
+
+output "app_version" {
+  description = "Version of the app release: the first 12 characters of a SHA-256 over the app files outside app/test/."
+  value       = module.release.artifact_version
+}
+
+output "artifact_key" {
+  description = "S3 key of the app release zip in the artifacts bucket, app/<env>/app-<version>.zip."
+  value       = module.release.artifact_key
+}
