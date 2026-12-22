@@ -68,7 +68,7 @@ terraform output app_version
 $dns = terraform output -raw alb_dns_name
 ```
 
-Mong đợi: `asg_name` là `"devop2-dev-app"`, `app_version` là `"1e359c14033f"`. Apply xong không có nghĩa máy đã chạy app: ASG mới bắt đầu bật máy. Chờ khoảng 3–5 phút cho `dnf` cài Node.js, tải zip và health check pass. Ghi lại thời gian từ lúc apply xong tới lúc có 2 target healthy (bước 2); số này cho biết grace period 300 giây có đủ không.
+Mong đợi: `asg_name` là `"devop2-dev-app"`, `app_version` là `"1e359c14033f"`. Apply xong thì 2 máy đã `InService` trong ASG, vì provider chờ tối đa 10 phút (`wait_for_capacity_timeout`) cho đủ `min_size` máy healthy trong nhóm. Nhưng app có thể chưa chạy xong: target group có thể còn `initial`. Chờ thêm khoảng 3–5 phút cho `dnf` cài Node.js, tải zip và health check của ALB pass. Ghi lại thời gian từ lúc apply xong tới lúc có 2 target healthy (bước 2); số này cho biết grace period 300 giây có đủ không.
 
 ### Bước 2. Target group có 2 target healthy
 
