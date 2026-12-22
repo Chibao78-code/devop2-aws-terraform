@@ -47,3 +47,8 @@ variable "single_nat_gateway" {
   type        = bool
   description = "true: one NAT gateway shared by every private subnet (lower cost). false: one NAT gateway per Availability Zone (high availability). See ADR 0003."
 }
+
+variable "app_port" {
+  type        = number
+  description = "TCP port that the app listens on. Only the load balancer security group may reach the app on this port."
+}

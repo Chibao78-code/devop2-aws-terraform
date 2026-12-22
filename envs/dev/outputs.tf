@@ -32,3 +32,13 @@ output "s3_endpoint_id" {
   description = "ID of the S3 gateway endpoint attached to the private route tables."
   value       = module.network.s3_endpoint_id
 }
+
+output "alb_sg_id" {
+  description = "ID of the load balancer security group."
+  value       = module.security.alb_sg_id
+}
+
+output "app_sg_id" {
+  description = "ID of the app security group."
+  value       = module.security.app_sg_id
+}

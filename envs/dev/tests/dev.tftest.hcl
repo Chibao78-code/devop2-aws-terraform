@@ -91,3 +91,35 @@ run "dev_network" {
     error_message = "The root must output both private subnet IDs, both private route table IDs and the single NAT gateway ID."
   }
 }
+
+run "dev_security" {
+  command = plan
+
+  assert {
+    condition     = var.app_port == 3000
+    error_message = "dev must set app_port = 3000 in terraform.tfvars (docs/conventions.md)."
+  }
+
+  # Reads the port of the app ingress rule inside the security module, so it
+  # also fails when main.tf does not pass var.app_port to the module and the
+  # module default is used instead.
+  assert {
+    condition     = module.security.app_port == var.app_port
+    error_message = "The security module must receive app_port from the dev root."
+  }
+}
+
+# The module default is also 3000, so the run above cannot tell a missing
+# app_port argument from a passed one. This run uses another port.
+run "root_passes_app_port_to_security_module" {
+  command = plan
+
+  variables {
+    app_port = 8080
+  }
+
+  assert {
+    condition     = module.security.app_port == 8080
+    error_message = "The dev root must pass var.app_port to the security module."
+  }
+}

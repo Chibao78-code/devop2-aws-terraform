@@ -14,3 +14,6 @@ private_subnet_cidrs = ["10.10.10.0/24", "10.10.11.0/24"]
 # One NAT gateway, in ap-southeast-1a, shared by both private subnets to save
 # cost. prod uses one per AZ. See docs/adr/0003-nat-gateway-layout.md.
 single_nat_gateway = true
+
+# The app listens on this port; only the load balancer may reach it.
+app_port = 3000
