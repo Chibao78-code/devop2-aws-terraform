@@ -323,6 +323,23 @@ if (Get-Command -Name 'git' -ErrorAction SilentlyContinue) {
     Write-Host ''
     Write-Host '==> markdown links' -ForegroundColor Cyan
     $trackedFiles = @(git -C $RepoRoot ls-files)
+    $gitExitCode = $LASTEXITCODE
+    if ($gitExitCode -ne 0) {
+        Stop-WithFailure -Name 'markdown links' -ExitCode 1 -Message "git ls-files failed with exit code $gitExitCode, so no link was checked."
+    }
+    # Git prints a path with non-ASCII or unusual characters in double quotes
+    # with escapes (core.quotePath). Such a path cannot be matched to a file,
+    # so the step fails instead of skipping it silently.
+    $quotedFiles = @($trackedFiles | Where-Object { $_.StartsWith('"') })
+    if ($quotedFiles.Count -gt 0) {
+        foreach ($line in $quotedFiles) {
+            Write-Host "  $line" -ForegroundColor Red
+        }
+        Stop-WithFailure -Name 'markdown links' -ExitCode 1 -Message 'Tracked file names must use ASCII characters only, without quotes or backslashes.'
+    }
+    if (@($trackedFiles | Where-Object { $_.EndsWith('.md') }).Count -eq 0) {
+        Stop-WithFailure -Name 'markdown links' -ExitCode 1 -Message 'git ls-files listed no Markdown file, so no link was checked.'
+    }
     $brokenLinks = Get-BrokenMarkdownLink -TrackedFiles $trackedFiles
     if ($brokenLinks.Count -gt 0) {
         foreach ($line in $brokenLinks) {
