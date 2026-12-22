@@ -1,0 +1,78 @@
+#!/bin/bash
+# Boot script of the app instances, rendered by templatefile() in
+# modules/compute/main.tf. cloud-init runs it once, as root, at the first
+# boot. Its output goes to /var/log/cloud-init-output.log, and every step is
+# also written to the journal with the tag devop2-user-data:
+#   journalctl -t devop2-user-data
+#
+# If a step fails, the script stops, the app never starts, the instance fails
+# the load balancer health check, and the Auto Scaling Group replaces it.
+set -euo pipefail
+
+log() {
+  echo "devop2-user-data: $*"
+  logger -t devop2-user-data -- "$*"
+}
+trap 'log "failed at line $LINENO"' ERR
+
+APP_DIR='/opt/app/${app_version}'
+
+log "installing Node.js 24 and unzip"
+dnf install -y nodejs24 unzip
+
+# System user without a home directory or a login shell. The app runs as this
+# user, never as root.
+if ! id app >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --shell /sbin/nologin app
+fi
+
+log "downloading s3://${artifacts_bucket_name}/${artifact_key}"
+tmp_zip="$(mktemp --suffix=.zip)"
+# The AWS CLI uses the credentials of the instance role (IMDSv2). The request
+# goes through the S3 gateway endpoint of the VPC.
+aws s3 cp --region '${region}' --only-show-errors 's3://${artifacts_bucket_name}/${artifact_key}' "$tmp_zip"
+
+log "unpacking release ${app_version} into $APP_DIR"
+mkdir -p "$APP_DIR"
+unzip -q -o "$tmp_zip" -d "$APP_DIR"
+rm -f "$tmp_zip"
+# Owned by root and only readable by others, so the app cannot change its
+# own code.
+chown -R root:root /opt/app
+chmod -R u=rwX,go=rX /opt/app
+ln -sfn "$APP_DIR" /opt/app/current
+
+log "writing app.service"
+cat > /etc/systemd/system/app.service <<'UNIT'
+[Unit]
+Description=devop2 app
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=app
+Group=app
+WorkingDirectory=/opt/app/current
+Environment=PORT=${app_port}
+Environment=APP_VERSION=${app_version}
+ExecStart=/usr/bin/node-24 /opt/app/current/server.js
+Restart=always
+RestartSec=2
+# The app stops within its own deadline (10 seconds, and at the latest 15
+# seconds with its fallback timer), so systemd never needs to kill it.
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now app
+log "app.service started"
