@@ -78,7 +78,7 @@ Theo `docs/plan.md:31` (TDD):
 5. Chạy `scripts/check.ps1`, và `terraform plan` nếu có credential.
 6. Viết `docs/learning/task-NN.md` (tiếng Việt), cập nhật ADR nếu có quyết định mới, tạo khung `docs/evidence/task-NN.md`.
 7. Ghi các lệnh người dùng phải tự chạy (apply, kiểm tra, destroy), kèm kết quả mong đợi, vào `docs/plan.md` mục 5.7. Commit cục bộ trên branch của task.
-8. Không chờ người dùng làm phần của họ: xong phần code của một task thì làm task sau (người dùng quyết định ngày 2026-12-21). Vẫn dừng và hỏi khi cần một quyết định chưa có trong `docs/plan.md` mục 5.8.
+8. Không chờ người dùng làm phần của họ: xong phần code của một task thì làm task sau (người dùng quyết định ngày 2026-12-21). Từ 2026-12-22, tech lead tự quyết các việc còn mở và ghi vào `docs/plan.md` (mục 4, "Quyết định kỹ thuật chung"), không dừng để hỏi (quyết định 17).
 9. Báo cáo theo mẫu ở mục 8.
 
 ## 5. Chống ảo giác
@@ -108,7 +108,7 @@ Theo `docs/plan.md:31` (TDD):
 
 ### Hỏi trước
 
-Nêu lệnh chính xác, tác động, cách hoàn tác, rồi chờ người dùng đồng ý:
+Nêu lệnh chính xác, tác động, cách hoàn tác, rồi chờ người dùng đồng ý. Từ 2026-12-22, người dùng giao các quyết định trong mục này cho tech lead (`docs/plan.md` mục 5.8, quyết định 17): tech lead quyết, ghi lý do vào plan và báo trong báo cáo cuối. Mục "Không bao giờ" bên dưới giữ nguyên.
 
 - `git commit` lên `main`. Trên branch của task, agent được commit cục bộ theo quyết định của người dùng ngày 2026-12-21 (`docs/plan.md:30`); người dùng tự push.
 - Mở PR, tạo issue, comment lên GitHub (`gh pr create`, `gh issue create`).

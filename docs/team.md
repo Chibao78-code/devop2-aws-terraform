@@ -27,14 +27,14 @@ Agent không nói chuyện với nhau, không nhớ gì từ lần chạy trư�
 ## 3. Quy trình một task
 
 1. TL giao task cho BA. BA viết backlog và khung evidence. Task 2–5 đã có backlog nên bỏ bước này.
-2. TL duyệt backlog rồi commit. Câu hỏi nghiệp vụ hay chi phí thì TL ghi vào `docs/plan.md` mục 5.8 để PO trả lời; chưa có câu trả lời thì task chờ.
+2. TL duyệt backlog rồi commit. Câu hỏi nghiệp vụ hay chi phí: TL tự quyết (quyết định 17 của PO, `docs/plan.md` mục 5.8) và ghi vào `docs/plan.md` mục 4, "Quyết định kỹ thuật chung".
 3. TL tạo branch `task-NN-short-name` và giao task cho dev. Dev viết test trước, code, chạy `check.ps1`, commit.
 4. TL review diff.
 5. TL giao cho tester. Có lỗi thì quay lại bước 3. Sau 3 vòng vẫn chưa đạt thì TL báo PO.
 6. Đạt thì TL ghi việc của PO (apply, kiểm tra trên console, evidence, destroy, push, PR) vào `docs/plan.md` mục 5.7, rồi sang task sau. TL không chờ PO làm xong phần của PO.
 
 - **Đường tắt cho việc kỹ thuật nhỏ** (sửa test, tài liệu, cấu hình): bỏ bước 1 và 2; TL ghi tiêu chí nghiệm thu trong lời giao việc.
-- **Làm tuần tự** (PO quyết định): mỗi lúc chỉ một agent làm việc trong thư mục repo.
+- **Thứ tự chạy** (D-13): dev và tester lần lượt, vì cùng chạy Terraform và commit trên một branch. BA không có shell và chỉ ghi `docs/backlog/`, `docs/evidence/`, nên được chạy song song với dev hoặc tester. Phát hiện minor của tester được sửa ở đầu task sau.
 
 ## 4. Branch và thư mục
 
@@ -63,7 +63,7 @@ Agent không nói chuyện với nhau, không nhớ gì từ lần chạy trư�
 - Theo TDD: viết test trước, chạy để thấy fail, rồi viết code đến khi pass. Nối module vào root, không để code mồ côi.
 - Mỗi module đủ file theo `docs/conventions.md` mục Module layout, kể cả README.
 - Provider mới hoặc phiên bản mới chỉ dùng khi lời giao việc cho phép. Tên thuộc tính kiểm bằng `terraform providers schema -json`, không đoán.
-- Chỉ skip check Checkov mà TL ghi trong lời giao việc, kèm comment `# checkov:skip=<ID>: <reason>` trong resource và một dòng trong ADR 0007.
+- Skip Checkov: dev được thêm skip khi lý do thuộc quyết định 16 của PO, hoặc là lỗi báo nhầm đã chứng minh bằng định nghĩa của check, kèm comment `# checkov:skip=<ID>: <reason>` trong resource và một dòng trong ADR 0007. Trước khi skip, thử viết code rõ hơn cho công cụ. Liệt kê mọi skip mới trong báo cáo; TL duyệt khi review.
 - Tiêu chí quan trọng thì thử phá: tạm đổi phần code chính, chạy test thấy fail, rồi trả lại như cũ. Ghi kết quả vào báo cáo.
 - Không dùng thứ chạy chương trình trên máy khi test: provider `external`, provisioner `local-exec`, `null_resource` có provisioner; test JS không gọi chương trình bên ngoài.
 - PO là người học: viết hoặc cập nhật `docs/learning/task-NN.md` theo mẫu ở `docs/plan.md` mục 8, và ADR khi có quyết định thiết kế.
