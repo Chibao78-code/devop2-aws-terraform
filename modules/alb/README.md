@@ -39,7 +39,7 @@ Pass the same `app_port` to `modules/security`, so that the security group rules
 | `subnet_ids` | `list(string)` | | Public subnet IDs, one per Availability Zone. At least 2 different subnets |
 | `security_group_id` | `string` | | The load balancer security group (`alb_sg_id` of `modules/security`) |
 | `app_port` | `number` | `3000` | Port of the target group. A whole number from 1 to 65535 |
-| `deletion_protection` | `bool` | | `true` in prod, `false` in dev. No default |
+| `deletion_protection` | `bool` | | `true` in prod, `false` in dev. No default, and `null` is rejected |
 | `deregistration_delay_seconds` | `number` | `30` | Seconds a target being removed keeps its in-flight requests. A whole number from 0 to 3600 |
 
 ## Outputs
@@ -56,8 +56,9 @@ Pass the same `app_port` to `modules/security`, so that the security group rules
 | `subnet_ids` | Subnets of the load balancer, read from the load balancer |
 | `security_group_ids` | Security groups of the load balancer, read from the load balancer |
 | `app_port` | Port of the target group, read from the target group |
+| `vpc_id` | VPC of the target group, read from the target group |
 
-The last four outputs are read from the resources so that root module tests can check the wiring; a test can read only the outputs of a child module.
+The last five outputs are read from the resources so that root module tests can check the wiring; a test can read only the outputs of a child module.
 
 ## Changes that replace the target group
 
@@ -89,7 +90,9 @@ The tests use `mock_provider "aws"` and need no AWS credentials. The mock sets A
 - that the load balancer is an internet-facing Application Load Balancer with exactly the subnets passed in, only the load balancer security group, `drop_invalid_header_fields` on and the expected name;
 - that the target group uses HTTP, `app_port` and target type `instance` in the VPC passed in, with a 30-second deregistration delay and a health check on `/health` with matcher `200`;
 - that the listener belongs to the load balancer, uses port 80 and HTTP, and has one default action that forwards to the target group;
-- that every output comes from the right resource;
-- that `enable_deletion_protection` follows `deletion_protection`, once with `true` and once with `false`;
+- that every output comes from the right resource, including `vpc_id` from the target group;
+- that `enable_deletion_protection` follows `deletion_protection`, once with `true` and once with `false`, and that `null` is rejected;
 - that a custom `app_port` and deregistration delay reach the target group, and that a 28-character prefix gives names of exactly 32 characters;
 - that one subnet, two equal subnets, a 29-character prefix, a prefix with `_`, a prefix that starts with a hyphen or with `internal-`, `app_port` 0 or 3000.5, and a deregistration delay of -1 or 3601 are rejected.
+
+`tests/alb_edge_cases.tftest.hcl` (written by QA, `docs/qa/review-task-06.md`, section 5.2) adds edge cases: the ends of the port and delay ranges, a fractional delay, `app_port` equal to the listener port, short and malformed prefixes, and subnet lists of 0, 3 or a repeated entry.

@@ -51,3 +51,8 @@ output "app_port" {
   description = "Port of the target group, read from the target group. Root module tests check that it matches the port of the security group rules."
   value       = aws_lb_target_group.app.port
 }
+
+output "vpc_id" {
+  description = "VPC of the target group, read from the target group. Root module tests check that it is the VPC of the environment."
+  value       = aws_lb_target_group.app.vpc_id
+}

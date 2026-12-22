@@ -53,7 +53,7 @@ Security groups and their rules have no charge.
 Recorded in [ADR 0007](../../docs/adr/0007-checkov-exceptions.md):
 
 - `CKV_AWS_260` on `alb_http`: port 80 is open to the internet until Task 17.
-- `CKV2_AWS_5` on both groups. `alb`: the load balancer of `modules/alb` uses the group, but Checkov does not follow the group ID through module inputs and still reports it. `app`: nothing uses the group until the launch template (Task 9).
+- `CKV2_AWS_5` on both groups. `alb`: the load balancer of `modules/alb` uses the group, but the ID reaches it from the output of this module into the input of the alb module, and Checkov does not follow an ID from one module's output into another module's input, so it still reports the group. `app`: nothing uses the group until the launch template (Task 9), which gets the ID the same way.
 
 ## Limits
 

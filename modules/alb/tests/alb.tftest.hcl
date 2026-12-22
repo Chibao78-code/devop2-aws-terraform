@@ -182,6 +182,29 @@ run "deletion_protection_off" {
   }
 }
 
+# An explicit null used to pass and leave deletion protection to the AWS
+# default, off (docs/qa/review-task-06.md, R6-01).
+run "rejects_null_deletion_protection" {
+  command = plan
+
+  variables {
+    deletion_protection = null
+  }
+
+  expect_failures = [var.deletion_protection]
+}
+
+# Under plan the VPC ID is the known input, so this run reads it back from
+# the target group (docs/qa/review-task-06.md, R6-02).
+run "vpc_id_output" {
+  command = plan
+
+  assert {
+    condition     = aws_lb_target_group.app.vpc_id == var.vpc_id && output.vpc_id == aws_lb_target_group.app.vpc_id
+    error_message = "The target group must use the vpc_id input, and the vpc_id output must be read from the target group."
+  }
+}
+
 run "custom_port_and_delay" {
   command = plan
 

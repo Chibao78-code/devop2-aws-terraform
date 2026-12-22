@@ -8,7 +8,7 @@
 # Manager (Tasks 08 and 09).
 
 resource "aws_security_group" "alb" {
-  # checkov:skip=CKV2_AWS_5: The load balancer in modules/alb (Task 6) uses this group. Checkov does not follow the group ID through module inputs, so it reports the group as unattached.
+  # checkov:skip=CKV2_AWS_5: The load balancer in modules/alb (Task 6) uses this group. The ID reaches it from the output of this module into the input of the alb module, and Checkov 3.4.15 does not follow an ID from one module's output into another module's input, so it reports the group as unattached.
   name        = "${var.name_prefix}-alb"
   description = "Load balancer: HTTP from the internet, traffic to the app only"
   vpc_id      = var.vpc_id
@@ -19,7 +19,7 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_security_group" "app" {
-  # checkov:skip=CKV2_AWS_5: The launch template in Task 9 uses this group. Until then nothing uses it, and Checkov does not follow the group ID through module inputs.
+  # checkov:skip=CKV2_AWS_5: The launch template in Task 9 uses this group. Until then nothing uses it, and the ID will reach the launch template from the output of this module into the input of another module, a link that Checkov 3.4.15 does not follow.
   name        = "${var.name_prefix}-app"
   description = "App instances: app port from the load balancer, HTTPS out"
   vpc_id      = var.vpc_id

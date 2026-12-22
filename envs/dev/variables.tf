@@ -56,4 +56,13 @@ variable "app_port" {
 variable "alb_deletion_protection" {
   type        = bool
   description = "true: AWS refuses to delete the load balancer until the setting is turned off (prod). false: the environment can be torn down at the end of a session (dev)."
+
+  # An explicit null must stop the plan here, at the root, and not reach the
+  # load balancer (docs/qa/review-task-06.md, R6-01). A validation rule, not
+  # nullable = false, so that terraform test can check it with
+  # expect_failures.
+  validation {
+    condition     = var.alb_deletion_protection != null
+    error_message = "alb_deletion_protection must be true or false, not null."
+  }
 }

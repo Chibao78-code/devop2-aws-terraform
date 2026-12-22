@@ -193,6 +193,25 @@ run "security_groups_use_the_dev_vpc" {
     condition     = module.security.vpc_id == module.network.vpc_id
     error_message = "The dev root must pass the VPC ID of the network module to the security module."
   }
+
+  # Same check for the target group of the alb module
+  # (docs/qa/review-task-06.md, R6-02).
+  assert {
+    condition     = module.alb.vpc_id == module.network.vpc_id
+    error_message = "The dev root must pass the VPC ID of the network module to the alb module."
+  }
+}
+
+# An explicit null must fail in the root too, not reach the load balancer
+# (docs/qa/review-task-06.md, R6-01).
+run "rejects_null_alb_deletion_protection" {
+  command = plan
+
+  variables {
+    alb_deletion_protection = null
+  }
+
+  expect_failures = [var.alb_deletion_protection]
 }
 
 # Subnet and security group IDs are unknown under plan, so this run uses

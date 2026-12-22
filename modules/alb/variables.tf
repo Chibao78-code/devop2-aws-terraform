@@ -59,6 +59,15 @@ variable "app_port" {
 variable "deletion_protection" {
   type        = bool
   description = "true: AWS refuses to delete the load balancer until the setting is turned off (prod). false: the environment can be torn down at the end of a session (dev). No default, so every environment sets it."
+
+  # An explicit null used to pass and leave deletion protection to the AWS
+  # default, off (docs/qa/review-task-06.md, R6-01). A validation rule is used
+  # instead of nullable = false: both stop the plan, but only a validation
+  # failure can be checked with expect_failures in terraform test.
+  validation {
+    condition     = var.deletion_protection != null
+    error_message = "deletion_protection must be true or false, not null."
+  }
 }
 
 variable "deregistration_delay_seconds" {
