@@ -26,6 +26,7 @@
 # Every action is pinned to a full commit SHA, with the release tag in a
 # comment, the same pins as ci.yml and cd.yml. Variables reach the scripts
 # through env entries, never through an expression inside a run script.
+# Design and trade-offs: docs/adr/0009-drift-detection.md.
 name: Drift detection
 
 on:

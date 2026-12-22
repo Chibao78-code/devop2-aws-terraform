@@ -566,4 +566,80 @@ The key costs 1 USD per month while it exists (ADR 0008). To remove it, remove t
 
 ## Handling drift (Task 15)
 
+Drift is a difference between the code on `main` and the resources in AWS. `.github/workflows/drift.yml` (**Actions**, **Drift detection**) looks for it every day at 01:00 UTC and when you start it by hand. For dev and prod it runs `terraform plan -detailed-exitcode` with the read-only role `devop2-ci-plan` (ADR 0009). It changes nothing in AWS.
+
+| Result of a job | Job | Job summary | Issue |
+|---|---|---|---|
+| The state is empty (environment torn down) | green | `skipped: <env> has no state (state is empty) ...` | none |
+| Plan exit code 0: no changes | green | `No drift: the resources match the code on main.` | unchanged; an open issue stays open |
+| Plan exit code 2: changes | green | the `Plan:` line and the issue number or link | opens `Drift detected: <env>`, or adds a comment when that issue is open |
+| Plan exit code 1: an error | red | none; read the log of the step `terraform plan` | none |
+
+The job stays green on drift: the issue is the alert, and a red run always means that the check itself failed.
+
+The workflow needs the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` (see "CI plans for pull requests (Task 13)"); it is skipped until both exist. GitHub runs it only from `main`: a schedule runs on the latest commit of the default branch, and **Run workflow** appears only when the workflow file is on the default branch ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule` and `workflow_dispatch`, read 2026-12-22). A schedule may start late when GitHub is busy. In a public repository GitHub disables a scheduled workflow after 60 days without repository activity; re-enable it on the workflow page (**Actions**, **Drift detection**, **Enable workflow**). GitHub sends the notification of a failed scheduled run to the user who last changed the cron line of the workflow ([GitHub docs, notifications for workflow runs](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs), read 2026-12-22).
+
+To run it by hand: **Actions**, **Drift detection**, **Run workflow**, branch `main`, **Run workflow**. The run has two jobs, `drift (dev)` and `drift (prod)`.
+
+### 1. Read the issue
+
+The issue `Drift detected: <env>` holds a link to the run, the time in UTC, the `Plan:` line and the plan, folded under **Plan of envs/<env>**, with the account ID masked. A plan longer than 60000 bytes is cut; the full plan is in the log of the run. Each later run that still finds drift adds a comment with a new plan, so the newest comment shows the current difference.
+
+In the plan, find:
+
+- the resource address, for example `module.network.aws_vpc.this`;
+- the action: `~` update in place, `-/+` replace, `+` create, `-` delete;
+- the attribute and its two values. The value on the left is the one in AWS now; the value on the right is the one in the code. For example, after someone changes the tag `Owner` of the dev VPC in the console, the plan shows `module.network.aws_vpc.this` with `~` and a line like `~ "Owner" = "someone-else" -> "<owner from terraform.tfvars>"`. That tag comes from `default_tags` of the provider, so the line appears under `tags_all`, and possibly also under `tags`; which of the two is to verify on the first drill.
+
+### 2. Find who made the change
+
+CloudTrail **Event history** records the management events of the last 90 days in each Region at no charge ([CloudTrail User Guide, event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html), read 2026-12-22). It holds one Region per search: use `ap-southeast-1`.
+
+- Console: **CloudTrail**, **Event history**, **Lookup attributes** = **Resource name** with the resource ID from the plan (for example `vpc-0abc...`), or **Event name** with the API call. Open the event: **User name**, **Event time**, **Source IP address**, and the request in the event record.
+- AWS CLI (read-only). One lookup attribute per command:
+
+  ```powershell
+  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=ResourceName,AttributeValue=<resource ID from the plan> --max-results 10 --query "Events[].[EventTime,EventName,Username]" --output table
+  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-results 10 --query "Events[].[EventTime,EventName,Username]" --output table
+  ```
+
+  The keys `ResourceName`, `EventName`, `Username` and the others are listed in the [AWS CLI reference of `lookup-events`](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html) (read 2026-12-22).
+
+The event name is the name of the API call. Examples: a changed or added EC2 tag is `CreateTags`, a removed one `DeleteTags`; a security group rule added or changed in the console `AuthorizeSecurityGroupIngress` or `ModifySecurityGroupRules`; a load balancer attribute `ModifyLoadBalancerAttributes`; an Auto Scaling group setting `UpdateAutoScalingGroup`. How long an event takes to appear in Event history is to verify on the first drill. The event record holds the account ID in `userIdentity`, `recipientAccountId` and the ARNs: mask it before you paste it anywhere.
+
+### 3. Tell a console change from code that is not deployed
+
+The workflow runs a normal plan, so it also reports code on `main` that never reached AWS. Such a difference has no matching CloudTrail event by a person. Typical cases:
+
+- a merge to `main` while `DEV_AUTO_APPLY` was `false`, so `deploy-dev` was skipped;
+- a prod deployment that is still waiting for review, was rejected, or expired after one day (see "CD deployments (Task 14)");
+- a newer Amazon Linux 2023 AMI. The roots read the AMI ID from the public SSM parameter at every plan, so a new release shows as a new `image_id` in `module.compute.aws_launch_template.this` and a changed Auto Scaling group (ADR 0004). Nobody changed anything in AWS.
+
+### 4. Decide: revert or adopt
+
+- **Revert** (the code is right, the console change is wrong): deploy the code again. Terraform sets the attribute back.
+  - dev from your machine (sign in first): in `envs/dev`, `terraform init -backend-config=backend.hcl`, `terraform plan -out=tfplan`, check that the plan shows only the drift, then `terraform apply tfplan` (**changes AWS**).
+  - dev through CD: with `DEV_AUTO_APPLY` set to `true`, the next merge to `main` deploys dev.
+  - prod: **Actions**, **CD**, **Run workflow** on `main`, then approve `deploy-prod` after you read its plan (see "CD deployments (Task 14)").
+- **Adopt** (the console change is right): change the code in a pull request, so the plan of the pull request shows no change for that attribute. After the merge and the deployment, the drift plan shows no changes.
+- **Code not deployed** (step 3): deploy it as above, or write in the issue why it waits.
+
+### 5. Close the issue
+
+Run the workflow by hand on `main` and check that the job of that environment reports `No drift`. Then close the issue by hand with a comment that links the fix and the run, on the issue page or with the GitHub CLI:
+
+```powershell
+gh issue close <issue number> --comment "Reverted by <PR or run URL>. Drift run <run URL> reports No drift."
+```
+
+The workflow never closes an issue: it cannot tell whether the cause was understood. If you close the issue while drift remains, the next run opens a new issue.
+
+### Limits
+
+- The plan compares only the resources in the state, and only their attributes. A resource created outside Terraform is not drift. For example, an extra security group rule added in the console is a new rule resource that no state holds (Task 5), so no plan shows it. A resource deleted in the console does show, as `+` create.
+- The desired capacity of the Auto Scaling group is not drift: the code sets no `desired_capacity`, so the scaling policy changes it without a difference in the plan (`modules/compute/main.tf`).
+- One check per day per environment. A change that is made and undone between two runs leaves no issue; CloudTrail still has both events.
+- A torn-down environment is skipped, so a resource left behind after a teardown (for example a load balancer that was not deleted) is not reported. The "End-of-session checklist" covers that.
+- `bootstrap/` is not checked: CI never reads its state (ADR 0005).
+
 ## Rollback (Task 16)
