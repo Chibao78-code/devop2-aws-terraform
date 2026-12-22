@@ -70,27 +70,90 @@ Click **Confirm subscription** in the email from AWS Notifications.
 - [ ] Each alarm has 1 ALARM action and 1 OK action, both on the topic `devop2-alerts` (check in the console, **Actions** tab)
 - [ ] After the instances are healthy, every alarm is in the OK state
 
+## OK emails after the deployment
+
+Every deployment that creates the alarms sends up to four OK emails, one per alarm that leaves `INSUFFICIENT_DATA`: three in the first minutes, and the CPU alarm after about 10 minutes. They report no incident. Record them here, so they are not mistaken for the OK email of the drill. Tell them apart by the previous state in the email (`OldStateValue` in the notification): `INSUFFICIENT_DATA` after a deployment, `ALARM` at the end of an incident. Which line of the plain-text email shows the previous state is to verify on the first email.
+
+| Alarm | Time of the OK email | Previous state in the email |
+|---|---|---|
+| `devop2-dev-unhealthy-hosts` | | |
+| `devop2-dev-target-5xx` | | |
+| `devop2-dev-elb-5xx` | | |
+| `devop2-dev-cpu-high` | | |
+
+- [ ] Each row shows the previous state `INSUFFICIENT_DATA`, or says "not received"
+
 ## Alarm drill: stop the app on one instance
 
-Start a Session Manager session on one instance (EC2 console, **Connect**, **Session Manager**), then:
+Follow `docs/learning/task-12.md`, step 3, and `docs/runbook.md`, "Alarm drill: stop the app on one instance". Start only when `devop2-dev-unhealthy-hosts` is `OK` and the OK emails of the deployment (above) have arrived.
+
+### 1. Suspend the replacement of unhealthy instances
+
+This command changes AWS; run it yourself. While `ReplaceUnhealthy` is suspended, the group marks the drill instance unhealthy but does not replace it, so the alarm sees the unhealthy target for long enough.
+
+```text
+> aws autoscaling suspend-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
+> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
+(paste the output. Expected: ReplaceUnhealthy)
+```
+
+### 2. Stop the app
+
+Start the request loop of the learning note (step 3, item 2) in a second window. Then start a Session Manager session on one instance (EC2 console, **Connect**, **Session Manager**):
 
 ```text
 $ sudo systemctl stop app
 $ systemctl status app --no-pager
-(paste the "Active:" line)
+(paste the "Active:" line. Expected: inactive (dead))
 ```
+
+If no ALARM email arrives within 5 minutes, paste the alarm **History** (screenshot) and this read-only output, with the account ID masked, and send both to the team before you try again:
+
+```text
+> aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --region ap-southeast-1 --max-items 5
+(paste only if no ALARM email arrived within 5 minutes)
+```
+
+### 3. Start the app again
+
+After the ALARM email, in the same Session Manager session:
+
+```text
+$ sudo systemctl start app
+$ systemctl status app --no-pager
+(paste the "Active:" line. Expected: active (running))
+```
+
+### 4. Resume the replacement
+
+Right after the OK email of the drill. This command changes AWS; run it yourself. Never leave the process suspended: a really failed instance would not be replaced.
+
+```text
+> aws autoscaling resume-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
+> aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
+(paste the output. Expected: nothing)
+```
+
+After the resume, the group may replace the drill instance, because it marked it unhealthy while the process was suspended. That is expected and sends no new ALARM email. Stop the request loop with Ctrl+C.
+
+### Times
 
 | Event | Time |
 |---|---|
+| `ReplaceUnhealthy` suspended | |
 | `systemctl stop app` (instance ID: `i-...`) | |
 | Target unhealthy in the target group | |
-| ALARM email received (`devop2-dev-unhealthy-hosts` or the name in the learning note) | |
-| Target healthy again, or replacement healthy | |
-| OK email received | |
+| ALARM email of `devop2-dev-unhealthy-hosts` received | |
+| `systemctl start app` | |
+| Target healthy again | |
+| OK email of the drill received (previous state `ALARM`) | |
+| `ReplaceUnhealthy` resumed | |
+| Drill instance replaced after the resume, if it happened (new instance ID: `i-...`) | |
 
 - [ ] Screenshot of the ALARM email, with the email address and the account ID cut out
-- [ ] Screenshot of the OK email, with the same cuts
-- [ ] The alarm history in the CloudWatch console shows the change to ALARM and back to OK
+- [ ] Screenshot of the OK email of the drill, showing the previous state `ALARM`, with the same cuts
+- [ ] The alarm history in the CloudWatch console shows the change to ALARM, back to OK, and `Successfully executed action arn:aws:sns:...` (account ID masked)
+- [ ] After the resume, the `describe-auto-scaling-groups` command prints nothing: no process is left suspended
 
 ## Cost allocation tags
 

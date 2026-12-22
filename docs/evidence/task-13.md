@@ -78,6 +78,38 @@ dev:
 prod:
 ```
 
+## CloudTrail: the role assumption of a plan run
+
+After the first green `plan` runs, check that AWS STS recorded the OIDC exchange (ADR 0005, "Consequences"). CloudTrail **Event history** shows management events of the last 90 days without a trail, at no charge. Each `plan` job (`dev` and `prod`) calls `AssumeRoleWithWebIdentity` once, so one workflow run gives two events.
+
+CloudTrail console, **Event history**, Region `ap-southeast-1` (the Region of the credentials step; whether the event is listed in that Region: to verify), **Lookup attributes**: **Event name** = `AssumeRoleWithWebIdentity`, time range around the run.
+
+Before you paste anything from the event:
+
+- Mask the 12-digit account ID everywhere. It is in `recipientAccountId`, in `resources`, and in every ARN (role, assumed role, OIDC provider, `principalId`).
+- Cut out the whole `credentials` block of `responseElements` (access key ID and session token). The credentials expire after one hour at most; never paste them anyway.
+
+The field names below come from the `AssumeRoleWithWebIdentity` example in the IAM User Guide, "Logging IAM and AWS STS API calls with AWS CloudTrail" (https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html, read 2026-12-22). Whether a GitHub event uses the same fields is to verify in the first event; write the field you actually found.
+
+| Item | Field (to verify) | Value |
+|---|---|---|
+| Event time, with the time zone | `eventTime` | |
+| Job that made the call (`plan (dev)` or `plan (prod)`) and its start time | | |
+| Role assumed: role name only | `requestParameters.roleArn` | expected `devop2-ci-plan` |
+| Role session name | `requestParameters.roleSessionName` | expected `GitHubActions`, the default of the action (to verify) |
+| `sub` of the token | `responseElements.subjectFromWebIdentityToken` or `userIdentity.userName` | expected `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:pull_request` |
+| Audience of the token | `responseElements.audience` | expected `sts.amazonaws.com` |
+| OIDC provider: host only | `userIdentity.identityProvider` or `responseElements.provider` | expected `token.actions.githubusercontent.com` |
+| How AWS verified the provider certificate | `additionalEventData.identityProviderConnectionVerificationMethod` | `IAMTrustStore` or `Thumbprint` |
+
+```text
+(paste the event JSON, with the account ID masked and the credentials block removed)
+```
+
+- [ ] One event per `plan` job, at the time of the job
+- [ ] The `sub` field shows exactly `<prefix>:pull_request`: this repository, no other branch, tag or environment
+- [ ] The account ID is masked in every field and ARN, and the `credentials` block is removed
+
 ## A pull request with a terraform fmt error cannot be merged
 
 Open a second pull request that changes the indentation of one line in a `.tf` file. Close it without merging after the screenshot.
