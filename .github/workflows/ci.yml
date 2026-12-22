@@ -79,8 +79,12 @@ jobs:
     # - the pull request comes from a fork. Such runs get no write
     #   permission, so no OIDC token (GitHub docs, Workflow syntax,
     #   "permissions");
-    # - Dependabot opened it. Its pull requests change action pins, and new
-    #   action code should not run with AWS credentials before a review.
+    # - the run was triggered by Dependabot. github.actor is the account that
+    #   triggered this run (opened, reopened or pushed to the pull request),
+    #   not the author of the pull request. Dependabot pull requests change
+    #   action pins, and new action code should not run with AWS credentials
+    #   before a review. When the owner pushes to a Dependabot branch or
+    #   reopens its pull request, the owner is the actor and the plan runs.
     if: >-
       vars.TF_STATE_BUCKET != '' &&
       vars.AWS_PLAN_ROLE_ARN != '' &&
@@ -149,9 +153,11 @@ jobs:
         env:
           ENVIRONMENT: ${{ matrix.env }}
         run: |
-          # Replace every run of 12 digits, the form of an AWS account ID, so
-          # the summary never depends on the log mask.
-          sed -E 's/[0-9]{12}/************/g' plan.txt > plan-masked.txt
+          # Replace every account ID, so the summary never depends on the log
+          # mask: 12 digits in a row, as AWS APIs and Terraform print it, or
+          # with a hyphen after the 4th and 8th digit, as the AWS console
+          # shows it (1234-5678-9012).
+          sed -E 's/[0-9]{4}-?[0-9]{4}-?[0-9]{4}/************/g' plan.txt > plan-masked.txt
 
           plan_line="$(awk '/^(Plan: |No changes\.)/ { print; exit }' plan-masked.txt)"
           if [ -z "${plan_line}" ]; then

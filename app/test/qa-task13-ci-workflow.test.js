@@ -253,21 +253,25 @@ function sedCommand() {
   return { summary: summary.text, pattern, replacement, input, output };
 }
 
-// The same substitution in JavaScript. [0-9]{12} has the same meaning in
-// POSIX ERE and in JavaScript, and a fixed-length pattern matches the same
-// places under leftmost-longest (sed) and leftmost-first (JavaScript) rules.
-// sed works line by line; [0-9] never matches a newline, so a global replace
-// on the whole text gives the same result.
+// The same substitution in JavaScript. The pattern uses only character
+// classes, bounded repeats and the optional hyphen "-?", which have the same
+// meaning in POSIX ERE and in JavaScript. A digit and a hyphen never match
+// the same character, so at each start position there is at most one way to
+// match, and the leftmost-longest (sed) and leftmost-first (JavaScript) rules
+// pick the same text. sed works line by line; neither [0-9] nor "-" matches a
+// newline, so a global replace on the whole text gives the same result.
 function maskLikeSed(text) {
   const { pattern, replacement } = sedCommand();
-  assert.match(pattern, /^[[\]0-9{}-]+$/, 'the pattern uses only the ERE syntax checked here');
+  assert.match(pattern, /^[[\]0-9{}?-]+$/, 'the pattern uses only the ERE syntax checked here');
   assert.equal(/[&\\]/.test(replacement), false, 'no & or \\ in the replacement, which sed would expand');
   return text.replace(new RegExp(pattern, 'g'), replacement);
 }
 
 test('the summary reads only the masked copy of the plan', () => {
   const { summary, pattern, replacement, input, output } = sedCommand();
-  assert.equal(pattern, '[0-9]{12}');
+  // 12 digits in a row (the form of AWS APIs and Terraform) or with a hyphen
+  // after the 4th and 8th digit (the form of the AWS console), R13-09.
+  assert.equal(pattern, '[0-9]{4}-?[0-9]{4}-?[0-9]{4}');
   assert.equal(replacement, '************');
   assert.equal(input, 'plan.txt');
   assert.equal(output, 'plan-masked.txt');
@@ -318,4 +322,18 @@ test('the sed expression also hides an account ID next to other digits', () => {
   assert.equal(maskLikeSed('x9123456789012y'), 'x************2y');
   assert.equal(maskLikeSed('123456789012111122223333'), '************************');
   assert.equal(/[0-9]{12}/.test(maskLikeSed('0'.repeat(37))), false);
+});
+
+test('the sed expression masks the hyphenated form of the AWS console', () => {
+  // The console shows the account ID as 1234-5678-9012 (R13-09).
+  assert.equal(maskLikeSed('Account ID: 1234-5678-9012'), 'Account ID: ************');
+  assert.equal(maskLikeSed('1111-2222-3333 and 123456789012'), '************ and ************');
+  // Dates, times and shorter digit groups with hyphens stay readable.
+  const readable = [
+    'created_date = "2026-12-22T10:00:00Z"',
+    'phone = "1234-5678"',
+    'id = "12-3456-7890-12"',
+    'range = "1234-56789-0123"',
+  ].join('\n');
+  assert.equal(maskLikeSed(readable), readable);
 });

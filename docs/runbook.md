@@ -102,7 +102,7 @@ terraform init -backend-config=backend.hcl
 
 - `backend.hcl` is listed in `.gitignore`, so it is never committed. The bucket name holds no account ID, but keeping it out of the code means every branch works for every account without an edit.
 - Terraform stores the merged backend settings in `.terraform/`, so later `plan` and `apply` runs in the same folder need no extra flag. Run `init` with `-backend-config=backend.hcl` again after deleting `.terraform/` or on a new machine.
-- CI passes the same value on the command line: `terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"` (Task 13). The workflow reads the bucket name from the repository variable `TF_STATE_BUCKET` through an environment variable of the step; see "CI plans for pull requests (Task 13)".
+- CI passes the same value on the command line. The workflow reads the bucket name from the repository variable `TF_STATE_BUCKET` into an environment variable of the step, `TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}` under `env:`, and the script uses only the shell variable: `terraform init -backend-config="bucket=${TF_STATE_BUCKET}"` (Task 13). A `${{ }}` expression is never written into the script itself, so a value with shell syntax in it stays one argument; see "CI plans for pull requests (Task 13)".
 - `scripts/check.ps1` runs `terraform init -backend=false`, so it needs no `backend.hcl`.
 
 ## CI plans for pull requests (Task 13)
