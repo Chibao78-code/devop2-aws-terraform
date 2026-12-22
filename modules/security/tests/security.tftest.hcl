@@ -57,6 +57,13 @@ run "security_groups" {
     condition     = output.alb_sg_id == aws_security_group.alb.id && output.app_sg_id == aws_security_group.app.id
     error_message = "alb_sg_id and app_sg_id must be the IDs of the two security groups."
   }
+
+  # Root tests read this output to check that the groups land in the VPC of
+  # the environment (docs/qa/review-task-05.md, R5-02).
+  assert {
+    condition     = output.vpc_id == "vpc-12345678"
+    error_message = "The vpc_id output must be the VPC of the security groups."
+  }
 }
 
 run "app_accepts_only_the_load_balancer" {

@@ -42,6 +42,7 @@ module "security" {
 | `alb_sg_id` | ID of the load balancer security group |
 | `app_sg_id` | ID of the app security group |
 | `app_port` | Port that the app security group accepts from the load balancer, read from the rule. Root module tests read it to check which port reaches the module |
+| `vpc_id` | VPC of the security groups, read from the load balancer group. Root module tests read it to check that the groups land in the VPC of the environment |
 
 ## Cost
 

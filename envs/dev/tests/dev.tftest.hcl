@@ -123,3 +123,15 @@ run "root_passes_app_port_to_security_module" {
     error_message = "The dev root must pass var.app_port to the security module."
   }
 }
+
+# Under command = plan the VPC ID is unknown, so any wiring would pass.
+# command = apply gives the VPC a mock ID that the security groups must carry
+# (docs/qa/review-task-05.md, R5-02).
+run "security_groups_use_the_dev_vpc" {
+  command = apply
+
+  assert {
+    condition     = module.security.vpc_id == module.network.vpc_id
+    error_message = "The dev root must pass the VPC ID of the network module to the security module."
+  }
+}
