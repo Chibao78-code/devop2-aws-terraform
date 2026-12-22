@@ -7,7 +7,7 @@ Sau task này:
 - `bootstrap/` có **permissions boundary** `devop2-workload-boundary` và hai role triển khai cho CI: **`devop2-ci-apply-dev`** và **`devop2-ci-apply-prod`**.
 - Mỗi role chỉ tin đúng một `sub`: `<prefix>:environment:dev` hoặc `<prefix>:environment:prod`. Job phải chạy trong GitHub environment cùng tên mới lấy được role.
 - Role triển khai có `PowerUserAccess`, cộng quyền IAM chỉ cho tên `devop2-<env>-*`. Role mới tạo ra bắt buộc mang boundary, nên CI không tự nâng quyền được.
-- Role triển khai có thêm inline policy **`protect-bootstrap`**: chỉ gồm `Deny`, chặn mọi thay đổi lên tài nguyên của bootstrap (cài đặt của 2 bucket, key KMS và topic cảnh báo, SSM parameter, budget, các role `devop2-ci-*`, OIDC provider).
+- Role triển khai có thêm inline policy **`protect-bootstrap`**: chỉ gồm `Deny`, chặn mọi thay đổi lên tài nguyên của bootstrap (cài đặt của 2 bucket, key KMS và topic cảnh báo, SSM parameter, budget, các role `devop2-ci-*`, OIDC provider) và 2 cài đặt cấp tài khoản (S3 Block Public Access của account, trạng thái cost allocation tag).
 - `envs/dev` và `envs/prod` tìm boundary theo tên và gắn nó vào role của app (`module.app_iam`).
 - `.github/workflows/cd.yml` mới, có 3 job:
   - `deploy-dev`: tự deploy dev sau mỗi lần merge, chỉ khi biến `DEV_AUTO_APPLY` là `true`;
@@ -23,12 +23,12 @@ Task này giải quyết vấn đề 8 trong `README.md`: mọi thay đổi tớ
 |---|---|
 | `bootstrap/main.tf` | Mục "CI deployments (Task 14)": `aws_iam_policy.workload_boundary`, `aws_iam_role.ci_apply` (`for_each` theo dev, prod), `PowerUserAccess`, inline policy `manage-workload-roles`, `terraform-state` và `protect-bootstrap`, hai resource exclusive |
 | `bootstrap/outputs.tf` | `ci_apply_dev_role_arn`, `ci_apply_prod_role_arn`, `workload_boundary_policy_arn` (sensitive), `workload_boundary_policy_name` |
-| `bootstrap/tests/ci_apply.tftest.hcl` | 15 run: nội dung boundary, trust policy, prod không nhận `sub` của dev, điều kiện boundary, Deny gỡ boundary, `PassRole` chỉ cho EC2, tiền tố tên, quyền state, 5 run cho `protect-bootstrap`, output |
+| `bootstrap/tests/ci_apply.tftest.hcl` | 16 run: nội dung boundary, trust policy, prod không nhận `sub` của dev, điều kiện boundary, Deny gỡ boundary, `PassRole` chỉ cho EC2, tiền tố tên, quyền state, 6 run cho `protect-bootstrap`, output |
 | `modules/app-iam/outputs.tf`, `README.md`, `tests/app_iam.tftest.hcl` | Output mới `permissions_boundary_arn`, đọc từ role |
 | `envs/dev/main.tf`, `envs/prod/main.tf` | `data "aws_iam_policy" "workload_boundary"` và `permissions_boundary_arn` của `module "app_iam"` (hai file giống hệt nhau) |
 | `envs/dev/tests/*.tftest.hcl`, `envs/prod/tests/*.tftest.hcl` | `override_data` cho boundary trong mọi file test; run mới `boundary_follows_the_policy_found_by_name` |
 | `.github/workflows/cd.yml` | Workflow CD |
-| `app/test/cd-workflow.test.js` | 16 test đọc `cd.yml` như văn bản |
+| `app/test/cd-workflow.test.js` | 21 test đọc `cd.yml` như văn bản; 5 test trong đó tính điều kiện `if` của 3 job theo luật của GitHub, từng trường hợp |
 | `docs/adr/0006-ci-apply-roles-and-plan-encryption.md` | Quyết định |
 | `docs/adr/0007-checkov-exceptions.md` | 3 skip mới (mục "Checkov" bên dưới) |
 | `docs/runbook.md` | Mục mới "CD deployments (Task 14)" |
@@ -43,6 +43,18 @@ Sửa từ QA Task 13 (commit ghi `task 13`):
 | R13-06 | `docs/runbook.md`, mục "Backend configuration file": bỏ `${{ }}` nằm thẳng trong lệnh |
 
 Kết quả test trên máy: `bootstrap` ra `Success! 82 passed, 0 failed.` (66 sau QA Task 13, cộng 1 run của R13-05 và 15 run của Task 14); `envs/dev` 26 passed (25 + 1); `envs/prod` 12 passed; `modules/app-iam` 38 passed; `node --test` 101 passed (84 + 1 + 16).
+
+Sửa từ QA Task 14 (`docs/qa/review-task-14.md`, vòng 3):
+
+| ID | Sửa |
+|---|---|
+| R14-01 | `if` của `plan-prod` và `deploy-prod` bắt đầu bằng `!cancelled()` và kiểm `needs.<job>.result`. Trước đó `deploy-prod` bị bỏ qua mỗi khi `deploy-dev` bị bỏ qua (mục "Hàm kiểm trạng thái" bên dưới). 5 test JS mới |
+| R14-02 | ADR 0006 và câu hỏi phỏng vấn 3 nói đúng phạm vi: role dev không đọc, ghi được state và release của prod, nhưng vẫn sửa, xóa được VPC, ALB, ASG của prod |
+| R14-04 | `protect-bootstrap` thêm `iam:UpdateOpenIDConnectProvider`, 3 action grant của KMS, và 2 statement trên `"*"`: `s3:PutAccountPublicAccessBlock`, `ce:UpdateCostAllocationTagsStatus`. Run mới `protect_bootstrap_denies_the_account_level_settings` |
+| R14-03, R14-05, R14-06 | Ghi vào Consequences của ADR 0006; runbook ghi hạn duyệt 1 ngày |
+| R14-07 | ADR 0005 mô tả đúng `sed`: che 12 chữ số liền và dạng `1234-5678-9012` |
+
+Sau vòng 3: `bootstrap` 89 passed (82, cộng 6 run QA, cộng 1 run mới); `node --test` 112 passed (101, cộng 6 test QA, cộng 5 test mới).
 
 ## Bạn cần làm
 
@@ -161,8 +173,8 @@ Chép ARN thẳng từ terminal vào ô, không lưu vào file. Chụp trang Var
 
 ### Bước 6. Chạy tay để dựng prod, duyệt, rồi gỡ prod
 
-1. **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. Workflow không có ô nào để đánh dấu: chính việc chạy tay là yêu cầu plan prod.
-2. `plan-prod` plan toàn bộ prod. Mong đợi khi state prod rỗng: `Plan: 45 to add, 0 to change, 0 to destroy.` (đo bằng mock ở Task 12).
+1. Đặt `DEV_AUTO_APPLY` là `false` (trường hợp thường gặp giữa các buổi, và là trường hợp lỗi R14-01 trước đây). **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. Workflow không có ô nào để đánh dấu: chính việc chạy tay là yêu cầu plan prod.
+2. `deploy-dev` bị bỏ qua. `plan-prod` vẫn chạy và plan toàn bộ prod. Mong đợi khi state prod rỗng: `Plan: 45 to add, 0 to change, 0 to destroy.` (đo bằng mock ở Task 12). Nếu `deploy-prod` hiện **Skipped** thay vì **Waiting**, điều kiện `if` sai: dừng và báo agent.
 3. Kiểm file plan đã mã hóa: ở trang run, phần **Artifacts**, tải `prod-plan` (GitHub giao file zip), giải nén, xem 8 byte đầu:
 
    ```powershell
@@ -172,7 +184,7 @@ Chép ARN thẳng từ terminal vào ô, không lưu vào file. Chụp trang Var
    ```
 
    Mong đợi: một file `prod-plan.tar.gz.enc`; dòng cuối in `Salted__`, phần đầu mà `openssl enc -salt` ghi vào. Xóa thư mục `plan-artifact` và file zip sau khi kiểm.
-4. `deploy-prod` hiện **Waiting**. Chụp ảnh. Đọc summary của `plan-prod`, rồi **Review deployments**, đánh dấu `prod`, **Approve and deploy**.
+4. `deploy-prod` hiện **Waiting**. Chụp ảnh. Đọc summary của `plan-prod`, rồi **Review deployments**, đánh dấu `prod`, **Approve and deploy**. Duyệt trong vòng 1 ngày: artifact hết hạn sau 1 ngày, duyệt muộn hơn thì bước tải artifact lỗi và phải chạy tay lại workflow.
 5. Log của `deploy-prod`: tải artifact, giải mã, `terraform init`, rồi deploy file `tfplan`; không có bước plan nào. Dòng `Apply complete! Resources: 45 added, 0 changed, 0 destroyed.` phải khớp dòng `Plan:` ở bước 2.
 6. Thử merge khi `DEV_AUTO_APPLY` là `false`: đặt biến về `false`, merge một thay đổi nhỏ chỉ sửa tài liệu. Mong đợi: `deploy-dev` bị bỏ qua; `plan-prod` báo `No changes.`; `deploy-prod` bị bỏ qua, không hỏi duyệt. Nếu plan prod có thay đổi (ví dụ AMI mới), đó không phải lỗi: từ chối deployment đó.
 7. Gỡ prod theo runbook, mục "Tear down prod (Task 11)", rồi gỡ dev theo "End-of-session checklist". `DEV_AUTO_APPLY` phải là `false` trước khi gỡ dev, nếu không lần merge sau dựng lại dev.
@@ -191,10 +203,16 @@ Nếu job lỗi, xem runbook mục "CD deployments (Task 14)", phần "If a job 
 
 **State rỗng và lần chạy tay.** Khi prod đã gỡ, state rỗng, plan nào cũng là "tạo toàn bộ prod". Nếu không chặn, mỗi lần merge sẽ hỏi duyệt một lần dựng prod. Job `plan-prod` chạy `terraform state list` trước. Run do push mà state không có resource thì ghi "skipped: prod state is empty" và dừng. Run chạy tay (`github.event_name` là `workflow_dispatch`) thì luôn plan, kể cả khi state rỗng: muốn dựng prod lần đầu, bạn chạy tay workflow. Bản trước có input boolean `create_prod` cho việc này; input đó bị bỏ vì không ai chạy tay workflow CD với mục đích khác, và Checkov (`CKV_GHA_7`) coi mọi input của `workflow_dispatch` là tham số người dùng, nên phải skip. Không có input thì không cần skip.
 
-**Deny bảo vệ bootstrap.** `PowerUserAccess` cho mọi quyền ngoài IAM, kể cả trên tài nguyên của bootstrap: role dev có thể tắt versioning của bucket state, sửa bucket policy, xóa key KMS của cảnh báo, hủy đăng ký email, trỏ SSM parameter sang bucket khác hay xóa budget. Môi trường không bao giờ cần làm những việc đó: `envs/` chỉ đọc bootstrap qua data source. Inline policy `protect-bootstrap` có 7 statement `Deny`, mỗi statement cho một nhóm tài nguyên. Hai điểm cần chú ý:
+**Deny bảo vệ bootstrap.** `PowerUserAccess` cho mọi quyền ngoài IAM, kể cả trên tài nguyên của bootstrap: role dev có thể tắt versioning của bucket state, sửa bucket policy, xóa key KMS của cảnh báo, hủy đăng ký email, trỏ SSM parameter sang bucket khác hay xóa budget. Môi trường không bao giờ cần làm những việc đó: `envs/` chỉ đọc bootstrap qua data source. Inline policy `protect-bootstrap` có 9 statement `Deny`: 7 statement cho 7 nhóm tài nguyên của bootstrap, và 2 statement cho cài đặt cấp tài khoản. Các điểm cần chú ý:
 
 - Deny cấp bucket dùng ARN của bucket (`arn:aws:s3:::devop2-tfstate-...`), không có `/*`. Action cấp bucket (`s3:PutBucketPolicy`, `s3:PutBucketVersioning`...) được xét trên ARN bucket; action cấp object (`s3:PutObject`) được xét trên ARN object (`.../app/dev/app-<hash>.zip`). Vì vậy Deny chặn cài đặt của bucket mà release và state vẫn ghi được.
-- Một số API dùng chung một action: xóa lifecycle cần `s3:PutLifecycleConfiguration`, gỡ public access block cần `s3:PutBucketPublicAccessBlock` (Service Authorization Reference của S3). Chặn đúng tên action thì chặn được cả việc xóa.
+- Một số API dùng chung một action: xóa lifecycle cần `s3:PutLifecycleConfiguration`, gỡ public access block cần `s3:PutBucketPublicAccessBlock` (Service Authorization Reference của S3). Chặn đúng tên action thì chặn được cả việc xóa. Ở cấp tài khoản cũng vậy: gỡ S3 Block Public Access của account cần `s3:PutAccountPublicAccessBlock`; S3 không có action xóa riêng.
+- Có action không gắn với resource nào: `s3:PutAccountPublicAccessBlock` (cài đặt của cả account) và `ce:UpdateCostAllocationTagsStatus` (bật, tắt cost allocation tag). Service Authorization Reference không ghi resource type cho chúng, nên `Resource` phải là `"*"`. Đặt chúng trong statement riêng, chỉ có đúng action đó, để `"*"` không lan sang action khác; test kiểm điều này.
+- Grant của KMS (`kms:CreateGrant`) cho một principal khác dùng key mà không cần sửa key policy. Vì vậy chặn `PutKeyPolicy` thôi chưa đủ; Deny có cả `CreateGrant`, `RetireGrant`, `RevokeGrant`.
+
+**Dev và prod chung một account.** Deny trên `prod/*` và `app/prod/*` giữ role dev xa state và release của prod; tiền tố tên giữ nó xa role IAM của prod. Nhưng `PowerUserAccess` vẫn cho role dev sửa hay xóa VPC, ALB (kể cả tắt deletion protection), ASG, launch template và alarm của prod. Hiện tại thứ giới hạn việc này là: trust policy chỉ cho job trong environment `dev` lấy role dev, environment `dev` chỉ nhận branch `main`, và mọi thay đổi vào `main` qua PR có review. Muốn chặt hơn: tách dev và prod ra 2 account bằng AWS Organizations (cách doanh nghiệp hay dùng), hoặc thêm Deny cho role dev trên tài nguyên có tag `Environment = prod` (khóa điều kiện `aws:ResourceTag/Environment`). Cách thứ hai phải kiểm từng dịch vụ xem action nào hỗ trợ khóa đó, và không chặn được action tạo mới. Chưa làm ở task này (ADR 0006).
+
+**Hàm kiểm trạng thái và chuỗi `needs`.** GitHub có 4 hàm kiểm trạng thái: `success()`, `failure()`, `cancelled()`, `always()`. Nếu `if` của một job không có hàm nào, GitHub tự thêm `success()`. Với job, `success()` chỉ đúng khi mọi job phía trước trong chuỗi `needs` đều xanh. Tài liệu GitHub ghi: bỏ qua hay lỗi "áp dụng cho mọi job trong chuỗi phụ thuộc, từ điểm lỗi hay bỏ qua trở đi". Chuỗi ở đây là `deploy-dev` -> `plan-prod` -> `deploy-prod`. Bản trước, `deploy-prod` không có hàm nào, nên khi `DEV_AUTO_APPLY` tắt (`deploy-dev` bị bỏ qua), `deploy-prod` cũng bị bỏ qua dù `plan-prod` xanh và có thay đổi: prod không bao giờ được dựng hay cập nhật khi dev tắt (R14-01). Cách sửa: `if` bắt đầu bằng `!cancelled()` (là hàm kiểm trạng thái, nên GitHub không thêm `success()`), rồi kiểm kết quả của job ngay trước bằng `needs.<job>.result`. Lỗi này không gây hại (không deploy gì sai), nhưng làm mất tính năng, và bước kiểm tay cũ không thấy được vì chạy với `DEV_AUTO_APPLY` bật.
 
 **Permissions boundary.** Boundary là một managed policy gắn vào role như "trần quyền". Quyền thật của role là phần giao giữa policy của role và boundary. Boundary không cấp quyền gì, chỉ cắt bớt. Role triển khai được tạo role, nhưng IAM chỉ cho `CreateRole` khi request có boundary `devop2-workload-boundary` (khóa điều kiện `iam:PermissionsBoundary`). Boundary không có action IAM nào, nên role mới không tạo được role khác. Không có boundary, CI có thể tạo `devop2-dev-x` gắn `AdministratorAccess`, gắn nó vào một EC2 và lấy toàn quyền tài khoản: đó là leo thang đặc quyền (privilege escalation).
 
@@ -227,16 +245,33 @@ Theo Service Authorization Reference của IAM, cả 6 action này nhận khóa 
 
 Trust policy của mỗi role: `sub` là một chuỗi, không phải danh sách: `"${var.github_oidc_subject_prefix}:environment:${each.key}"`.
 
-`.github/workflows/cd.yml`, điều kiện của `plan-prod`:
+`.github/workflows/cd.yml`, điều kiện của `plan-prod` và `deploy-prod`:
 
 ```yaml
-needs: deploy-dev
-if: >-
-  !failure() && !cancelled() &&
-  github.ref == 'refs/heads/main' && ...
+plan-prod:
+  needs: deploy-dev
+  if: >-
+    !cancelled() &&
+    (needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped') &&
+    github.ref == 'refs/heads/main' && ...
+
+deploy-prod:
+  needs: plan-prod
+  if: >-
+    !cancelled() &&
+    needs.plan-prod.result == 'success' &&
+    needs.plan-prod.outputs.has_changes == 'true' &&
+    github.ref == 'refs/heads/main' && ...
 ```
 
-Mặc định, job có `needs` bị bỏ qua khi job trước bị bỏ qua (tài liệu GitHub, `jobs.<job_id>.needs`). `failure()` và `cancelled()` là hàm kiểm trạng thái, nên GitHub không tự thêm `success()`: `plan-prod` chạy khi `deploy-dev` xanh hoặc bị bỏ qua, và không chạy khi `deploy-dev` đỏ.
+`!cancelled()` là hàm kiểm trạng thái, nên GitHub không tự thêm `success()` (tài liệu GitHub, `jobs.<job_id>.needs` và "Status check functions"). Sau đó mỗi job tự kiểm kết quả của job ngay trước nó:
+
+- `plan-prod` chạy khi `deploy-dev` xanh hoặc bị bỏ qua (`DEV_AUTO_APPLY` tắt). Khi `deploy-dev` đỏ hay run bị hủy thì không plan prod: thay đổi phải chạy được ở dev trước.
+- `deploy-prod` chạy khi `plan-prod` xanh và có thay đổi, kể cả khi `deploy-dev` bị bỏ qua.
+
+Bản trước của `plan-prod` dùng `!failure() && !cancelled()`. Theo tài liệu GitHub, `failure()` đúng khi một job tổ tiên lỗi, nên bản đó cũng không plan prod khi `deploy-dev` đỏ; bản mới viết thẳng điều kiện bằng kết quả của `deploy-dev`, dễ đọc hơn và không phụ thuộc vào quy tắc tổ tiên.
+
+Test JS không chạy được GitHub, nên nó có một bộ tính biểu thức nhỏ (`evaluate` trong `app/test/cd-workflow.test.js`): đọc `if` của từng job trong `cd.yml`, thêm `success()` khi `if` không có hàm kiểm trạng thái, rồi chạy 3 job theo thứ tự cho từng trường hợp (push hay chạy tay, `DEV_AUTO_APPLY` bật hay tắt, prod có thay đổi hay không, `deploy-dev` đỏ hay bị hủy). Test "the simulation reproduces the skip ..." chạy điều kiện cũ của `deploy-prod` và thấy nó bị bỏ qua, tức là mô hình tái hiện đúng lỗi R14-01.
 
 Bước plan của prod giữ mã thoát, không giấu lỗi:
 
@@ -275,6 +310,9 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
 | `bootstrap/main.tf`: Deny cấp bucket đổi thành `<bucket>/*` | Run `protect_bootstrap_denies_the_settings_of_both_buckets` fail (2 assert) |
 | `bootstrap/main.tf`: thêm `s3:PutObject*` vào Deny cấp bucket | Run `deploy_roles_still_write_their_release_and_state` fail |
 | `bootstrap/main.tf`: Deny IAM đổi từ `role/devop2-ci-*` thành `role/devop2-*` | Run `protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider` fail (2 assert: sai resource, và chặn cả `devop2-<env>-app`) |
+| `cd.yml` (vòng 3, viết test trước): điều kiện cũ của `plan-prod` và `deploy-prod` | 4 test JS fail, trong đó trường hợp "push, prod changes, DEV_AUTO_APPLY false": `deploy-prod` ra `skipped` thay vì `success` |
+| `cd.yml`: `plan-prod` nhận `needs.deploy-dev.result == 'failure'` thay cho `'skipped'` | 3 test JS fail, trong đó "a failed or cancelled deploy-dev stops plan-prod" |
+| `bootstrap/main.tf` (vòng 3, viết test trước): chưa có các Deny mới | `Failure! 85 passed, 4 failed.`, đúng bằng số run đã sửa hoặc thêm (output dài, tên từng run fail không được ghi lại) |
 
 **Checkov.** Quét Terraform ở gốc repo: 179 passed, 0 failed, 28 skipped (trước task này 122, 0, 25). Lần đầu, boundary viết bằng biểu thức `for` và Checkov báo pass; khi viết các statement ra từng dòng, Checkov đọc được và báo 3 check trên boundary: `CKV_AWS_288`, `CKV_AWS_290`, `CKV_AWS_355`. Cả ba coi mọi `aws_iam_policy` là policy cấp quyền, trong khi boundary không cấp quyền gì; các action đó chép từ `AmazonSSMManagedInstanceCore`. Agent skip có lý do (ADR 0007). Checkov không báo gì về `PowerUserAccess`, quyền IAM của role triển khai hay `protect-bootstrap`: các inline policy qua mọi check IAM. Quét GitHub Actions (`checkov -d .github --framework github_actions`): 196 passed, 0 failed, 0 skipped; `CKV_GHA_7` pass vì lần chạy tay không có input. Bước quét này không nằm trong `scripts/check.ps1`.
 
@@ -289,10 +327,13 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
    Gợi ý: plan một lần, lưu file plan, reviewer đọc plan trong summary; job deploy chờ duyệt trong GitHub environment rồi chạy đúng file đó, không plan lại. Terraform từ chối file plan cũ nếu state đã đổi. File plan có dữ liệu nhạy cảm nên mã hóa trước khi upload và giữ ngắn ngày.
 
 3. **Vì sao tách role plan (chỉ đọc) và role deploy theo từng environment?**
-   Gợi ý: plan chạy trên mọi PR, nên chỉ được đọc. Role deploy chỉ lấy được trong environment có luật bảo vệ (branch `main`, reviewer cho prod); role dev không đụng được prod (trust theo environment, `Deny` trên state và release của prod). Một lỗi hay một token lộ ở dev không lan sang prod.
+   Gợi ý: plan chạy trên mọi PR, nên chỉ được đọc. Role deploy chỉ lấy được trong environment có luật bảo vệ (branch `main`, reviewer cho prod). Role dev không đọc, ghi được state và release của prod (`Deny` trên `prod/*` và `app/prod/*`) và không tạo, sửa được role IAM của prod (tiền tố tên). Nhưng hãy nói rõ giới hạn: dev và prod chung một account, nên `PowerUserAccess` vẫn cho role dev sửa hay xóa VPC, ALB, ASG của prod. Một token dev bị lộ vẫn có thể phá prod; thứ giảm rủi ro là trust policy, environment `dev` chỉ cho `main`, và review PR. Cách doanh nghiệp làm chặt hơn: mỗi environment một account trong AWS Organizations, hoặc Deny theo tag `Environment` (`aws:ResourceTag/Environment`).
 
 4. **Role CI có `PowerUserAccess`. Làm sao giữ nó xa các tài nguyên nền tảng (bucket state, key KMS, budget) mà không viết lại cả policy?**
    Gợi ý: thêm explicit `Deny` trên đúng ARN của các tài nguyên đó; `Deny` thắng mọi `Allow`. Với S3, Deny cấp bucket đặt trên ARN bucket không có `/*`, nên object vẫn ghi được. Viết test kiểm cả hai chiều: action bị chặn có mặt, và action cần cho deploy không bị chặn. Ngoài ra có thể dùng resource policy hoặc SCP (cần AWS Organizations).
+
+5. **Job C cần job B, job B cần job A. Job A bị bỏ qua, job B chạy xanh, nhưng job C cũng bị bỏ qua. Vì sao, và sửa thế nào?**
+   Gợi ý: `if` của C không có hàm kiểm trạng thái, nên GitHub thêm `success()`, mà `success()` sai khi một job trong chuỗi phía trước bị bỏ qua hay lỗi. Sửa: bắt đầu `if` bằng `!cancelled()` và kiểm thẳng `needs.B.result == 'success'`. Tránh `always()`, vì nó chạy cả khi run bị hủy. Kiểm bằng test cho từng trường hợp, kể cả trường hợp công tắc tắt.
 
 ## Bài tự làm
 

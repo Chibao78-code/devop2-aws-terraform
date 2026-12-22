@@ -131,8 +131,8 @@ If the job fails:
 | Job | Role | GitHub environment | Runs when |
 |---|---|---|---|
 | `deploy-dev` | `devop2-ci-apply-dev` | `dev` | `DEV_AUTO_APPLY` is `true` |
-| `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped; after a push it makes no plan while the prod state is empty, a manual run always plans |
-| `deploy-prod` | `devop2-ci-apply-prod` | `prod` (Required reviewers) | `plan-prod` found changes, and a reviewer approved |
+| `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped, never after a failed `deploy-dev`; after a push it makes no plan while the prod state is empty, a manual run always plans |
+| `deploy-prod` | `devop2-ci-apply-prod` | `prod` (Required reviewers) | `plan-prod` succeeded and found changes, also while `deploy-dev` is skipped; it then waits for a reviewer |
 
 Every job is skipped until its repository variables exist, and on any branch other than `main`.
 
@@ -173,10 +173,10 @@ After `bootstrap/` is deployed with the Task 14 roles:
 When `plan-prod` finds changes, the run page shows `deploy-prod` as **Waiting** with **Review deployments**.
 
 1. Open the job summary of `plan-prod`: the `Plan:` line and the full plan, with the account ID masked. Read it as you would read a pull request.
-2. **Review deployments**, check `prod`, then **Approve and deploy**, or **Reject**. Rejecting changes nothing in AWS; the encrypted plan expires after one day.
+2. **Review deployments**, check `prod`, then **Approve and deploy**, or **Reject**. Rejecting changes nothing in AWS. Approve within one day: the encrypted plan expires after one day, and a later approval fails at the download. Then run the workflow again for a new plan.
 3. After the approval, the log of `deploy-prod` shows the download, the decryption, `terraform init` and the deployment of the saved `tfplan`, with no new plan. Its summary shows the `Apply complete!` line; the numbers must equal the `Plan:` line of `plan-prod`.
 
-If several merges arrive while a deployment waits, approve only the newest run and reject the older ones: an older plan is stale once a newer one has been deployed.
+If several merges arrive while a deployment waits, approve only the newest run and reject the older ones: an older plan is stale once a newer one has been deployed. Whether the `plan-prod` of a newer run waits for an older `deploy-prod` that waits for review (both are in the concurrency group `cd-prod`), or replaces it, is to verify on the first case with two merges; note what GitHub does and correct this advice.
 
 ### Build prod for the first time, or again after a teardown
 
@@ -186,7 +186,8 @@ While the prod state is empty, a push to `main` makes `plan-prod` write "skipped
 
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity` in `deploy-dev` or `deploy-prod`: the job did not run in the GitHub environment of the same name, or the environment does not allow the branch. Check the environment name in the job and the deployment branch rule.
 - `AccessDenied` for an `iam:` action during a deployment: the action is missing from the inline policy `manage-workload-roles` (ADR 0006). Note the action and tell the tech lead; the fix is a change in `bootstrap/`, never a wider policy by hand.
-- `AccessDenied` with `explicit deny` on a bootstrap resource (the state or artifacts bucket settings, the alert key or topic, `/devop2/artifacts-bucket-name`, the budget, a `devop2-ci-*` role or the OIDC provider): the inline policy `protect-bootstrap` blocked it on purpose. An environment must not change bootstrap resources; move the change into `bootstrap/` and deploy it by hand.
+- `AccessDenied` with `explicit deny` on a bootstrap resource (the state or artifacts bucket settings, the alert key or topic, `/devop2/artifacts-bucket-name`, the budget, a `devop2-ci-*` role or the OIDC provider) or on an account setting (the S3 Block Public Access of the account, the cost allocation tags): the inline policy `protect-bootstrap` blocked it on purpose. An environment must not change bootstrap resources or account settings; move the change into `bootstrap/` and deploy it by hand.
+- `plan-prod` and `deploy-prod` skipped after a red `deploy-dev`: intended. A change must work in dev before prod is planned. Fix dev, merge the fix, and the next run plans prod.
 - `Saved plan is stale` (or similar) in `deploy-prod`: the prod state changed after `plan-prod`. Run the workflow again to get a new plan, and review that one.
 - `bad decrypt` in `deploy-prod`: `PLAN_ENCRYPTION_KEY` changed between the two jobs, or the artifact is damaged. Run the workflow again.
 - `The repository secret PLAN_ENCRYPTION_KEY is not set` in `plan-prod`: create the secret (step 4 above).
