@@ -54,10 +54,14 @@ variables {
   target_group_arn      = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-test-app/fedcba9876543210"
   min_size              = 2
   max_size              = 4
-  artifacts_bucket_name = "devop2-artifacts-abc123"
-  artifact_key          = "app/dev/app-0123456789ab.zip"
-  app_version           = "0123456789ab"
-  app_port              = 3000
+  # Added in Task 10: the inputs of the scaling policy.
+  alb_arn_suffix          = "app/devop2-test-alb/0123456789abcdef"
+  target_group_arn_suffix = "targetgroup/devop2-test-app/fedcba9876543210"
+  requests_per_target     = 60
+  artifacts_bucket_name   = "devop2-artifacts-abc123"
+  artifact_key            = "app/dev/app-0123456789ab.zip"
+  app_version             = "0123456789ab"
+  app_port                = 3000
   tags = {
     Project     = "devop2"
     Environment = "test"

@@ -102,6 +102,16 @@ run "dev_compute" {
   }
 
   assert {
+    condition     = var.requests_per_target == 60 && module.compute.requests_per_target == 60
+    error_message = "dev must scale at 60 requests per instance per minute (docs/conventions.md)."
+  }
+
+  assert {
+    condition     = module.compute.scaling_policy_name == "devop2-dev-app-requests-per-target"
+    error_message = "The scaling policy of dev must be devop2-dev-app-requests-per-target."
+  }
+
+  assert {
     condition     = module.compute.instance_profile_name == module.app_iam.instance_profile_name && module.compute.instance_profile_name == "devop2-dev-app"
     error_message = "The launch template must use the instance profile of the app-iam module."
   }
@@ -152,6 +162,16 @@ run "compute_uses_private_subnets_app_sg_and_target_group" {
     condition     = module.compute.target_group_arns == toset([module.alb.target_group_arn])
     error_message = "The group must register its instances in the target group of the alb module."
   }
+
+  # The scaling metric must count the requests of this load balancer and
+  # this target group. The suffixes are unknown under plan.
+  assert {
+    condition = (
+      module.compute.scaling_resource_label == "${module.alb.alb_arn_suffix}/${module.alb.target_group_arn_suffix}" &&
+      module.compute.scaling_resource_label == "app/devop2-dev-alb/0123456789abcdef/targetgroup/devop2-dev-app/fedcba9876543210"
+    )
+    error_message = "The scaling policy must use <alb_arn_suffix>/<target_group_arn_suffix> of the alb module."
+  }
 }
 
 # dev uses t3.micro, 2, 4 and 3000, so the runs above cannot tell passed
@@ -160,11 +180,12 @@ run "root_passes_inputs_to_compute_module" {
   command = plan
 
   variables {
-    environment   = "prod"
-    instance_type = "t3.small"
-    asg_min_size  = 3
-    asg_max_size  = 6
-    app_port      = 8080
+    environment         = "prod"
+    instance_type       = "t3.small"
+    asg_min_size        = 3
+    asg_max_size        = 6
+    app_port            = 8080
+    requests_per_target = 500
   }
 
   assert {
@@ -174,6 +195,11 @@ run "root_passes_inputs_to_compute_module" {
       module.compute.max_size == 6
     )
     error_message = "The dev root must pass instance_type, asg_min_size and asg_max_size to the compute module."
+  }
+
+  assert {
+    condition     = module.compute.requests_per_target == 500
+    error_message = "The dev root must pass requests_per_target to the compute module."
   }
 
   assert {

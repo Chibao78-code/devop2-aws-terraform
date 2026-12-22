@@ -86,5 +86,10 @@ variable "asg_min_size" {
 
 variable "asg_max_size" {
   type        = number
-  description = "Largest number of app instances that scaling may reach: 4 in dev, 6 in prod."
+  description = "Largest number of app instances that scaling may reach: 4 in dev, 6 in prod. At least twice asg_min_size, the room that an instance refresh needs."
+}
+
+variable "requests_per_target" {
+  type        = number
+  description = "Scaling target in requests per instance per minute: 60 in dev, 500 in prod (docs/conventions.md). Above it the group adds instances, below it the group removes them."
 }

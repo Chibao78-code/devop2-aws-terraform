@@ -23,12 +23,16 @@ mock_provider "aws" {
   mock_resource "aws_lb" {
     defaults = {
       arn = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:loadbalancer/app/devop2-dev-alb/0123456789abcdef"
+      # Added in Task 10: the compute module checks the form of the ARN
+      # suffixes that build the label of the scaling metric.
+      arn_suffix = "app/devop2-dev-alb/0123456789abcdef"
     }
   }
 
   mock_resource "aws_lb_target_group" {
     defaults = {
-      arn = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-dev-app/fedcba9876543210"
+      arn        = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-dev-app/fedcba9876543210"
+      arn_suffix = "targetgroup/devop2-dev-app/fedcba9876543210"
     }
   }
 

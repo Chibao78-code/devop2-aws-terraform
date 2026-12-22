@@ -26,3 +26,7 @@ alb_deletion_protection = false
 instance_type = "t3.micro"
 asg_min_size  = 2
 asg_max_size  = 4
+
+# Scaling target: requests per instance per minute (docs/conventions.md).
+# A low value in dev, so a small load test makes the group scale out.
+requests_per_target = 60

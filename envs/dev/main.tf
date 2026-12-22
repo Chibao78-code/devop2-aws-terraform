@@ -97,9 +97,14 @@ module "compute" {
   target_group_arn      = module.alb.target_group_arn
   min_size              = var.asg_min_size
   max_size              = var.asg_max_size
-  artifacts_bucket_name = module.release.artifact_bucket
-  artifact_key          = module.release.artifact_key
-  app_version           = module.release.artifact_version
-  app_port              = var.app_port
-  tags                  = local.tags
+  # The scaling metric counts the requests of this load balancer and this
+  # target group per instance.
+  alb_arn_suffix          = module.alb.alb_arn_suffix
+  target_group_arn_suffix = module.alb.target_group_arn_suffix
+  requests_per_target     = var.requests_per_target
+  artifacts_bucket_name   = module.release.artifact_bucket
+  artifact_key            = module.release.artifact_key
+  app_version             = module.release.artifact_version
+  app_port                = var.app_port
+  tags                    = local.tags
 }

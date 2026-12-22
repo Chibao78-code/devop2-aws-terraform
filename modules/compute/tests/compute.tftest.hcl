@@ -48,19 +48,22 @@ mock_provider "aws" {
 }
 
 variables {
-  name_prefix           = "devop2-test"
-  ami_id                = "ami-0123456789abcdef0"
-  instance_type         = "t3.micro"
-  instance_profile_name = "devop2-test-app"
-  app_sg_id             = "sg-0123456789abcdef0"
-  private_subnet_ids    = ["subnet-0aaaa1111aaaa1111", "subnet-0bbbb2222bbbb2222"]
-  target_group_arn      = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-test-app/fedcba9876543210"
-  min_size              = 2
-  max_size              = 4
-  artifacts_bucket_name = "devop2-artifacts-abc123"
-  artifact_key          = "app/dev/app-0123456789ab.zip"
-  app_version           = "0123456789ab"
-  app_port              = 3000
+  name_prefix             = "devop2-test"
+  ami_id                  = "ami-0123456789abcdef0"
+  instance_type           = "t3.micro"
+  instance_profile_name   = "devop2-test-app"
+  app_sg_id               = "sg-0123456789abcdef0"
+  private_subnet_ids      = ["subnet-0aaaa1111aaaa1111", "subnet-0bbbb2222bbbb2222"]
+  target_group_arn        = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-test-app/fedcba9876543210"
+  min_size                = 2
+  max_size                = 4
+  alb_arn_suffix          = "app/devop2-test-alb/0123456789abcdef"
+  target_group_arn_suffix = "targetgroup/devop2-test-app/fedcba9876543210"
+  requests_per_target     = 60
+  artifacts_bucket_name   = "devop2-artifacts-abc123"
+  artifact_key            = "app/dev/app-0123456789ab.zip"
+  app_version             = "0123456789ab"
+  app_port                = 3000
   tags = {
     Project     = "devop2"
     Environment = "test"
@@ -670,4 +673,276 @@ run "rejects_name_prefix_with_invalid_characters" {
   }
 
   expect_failures = [var.name_prefix]
+}
+
+# ---------------------------------------------------------------------------
+# Task 10: scaling on request load and zero-downtime deploys.
+# ---------------------------------------------------------------------------
+
+# One target tracking policy on the requests per instance of the target
+# group. The resource label joins the two ARN suffixes with a slash.
+run "scaling_policy_tracks_requests_per_target" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_autoscaling_policy.this.name == "devop2-test-app-requests-per-target" &&
+      aws_autoscaling_policy.this.autoscaling_group_name == aws_autoscaling_group.this.name &&
+      aws_autoscaling_policy.this.policy_type == "TargetTrackingScaling"
+    )
+    error_message = "The group must have a TargetTrackingScaling policy named <name_prefix>-app-requests-per-target."
+  }
+
+  assert {
+    condition = (
+      length(aws_autoscaling_policy.this.target_tracking_configuration) == 1 &&
+      length(aws_autoscaling_policy.this.target_tracking_configuration[0].predefined_metric_specification) == 1 &&
+      length(aws_autoscaling_policy.this.target_tracking_configuration[0].customized_metric_specification) == 0
+    )
+    error_message = "The policy must use one predefined metric and no customized metric."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.this.target_tracking_configuration[0].predefined_metric_specification[0].predefined_metric_type == "ALBRequestCountPerTarget"
+    error_message = "The policy must track ALBRequestCountPerTarget."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.this.target_tracking_configuration[0].predefined_metric_specification[0].resource_label == "app/devop2-test-alb/0123456789abcdef/targetgroup/devop2-test-app/fedcba9876543210"
+    error_message = "resource_label must be <alb_arn_suffix>/<target_group_arn_suffix>."
+  }
+
+  assert {
+    condition     = aws_autoscaling_policy.this.target_tracking_configuration[0].target_value == 60
+    error_message = "target_value must come from requests_per_target."
+  }
+
+  # Scale in stays on, so the group returns to min_size after a spike.
+  assert {
+    condition     = aws_autoscaling_policy.this.target_tracking_configuration[0].disable_scale_in == false
+    error_message = "The policy must be allowed to scale in."
+  }
+
+  # The group's default instance warmup applies; a warmup on the policy
+  # would override it with a second value.
+  assert {
+    condition     = aws_autoscaling_policy.this.estimated_instance_warmup == null
+    error_message = "The policy must not set its own warmup; the group's default instance warmup applies."
+  }
+
+  assert {
+    condition = (
+      output.requests_per_target == 60 &&
+      output.scaling_resource_label == "app/devop2-test-alb/0123456789abcdef/targetgroup/devop2-test-app/fedcba9876543210"
+    )
+    error_message = "requests_per_target and scaling_resource_label must be read from the policy."
+  }
+}
+
+run "scaling_follows_the_inputs" {
+  command = plan
+
+  variables {
+    alb_arn_suffix          = "app/devop2-prod-alb/aaaabbbbccccdddd"
+    target_group_arn_suffix = "targetgroup/devop2-prod-app/1111222233334444"
+    requests_per_target     = 500
+  }
+
+  assert {
+    condition = (
+      aws_autoscaling_policy.this.target_tracking_configuration[0].target_value == 500 &&
+      aws_autoscaling_policy.this.target_tracking_configuration[0].predefined_metric_specification[0].resource_label == "app/devop2-prod-alb/aaaabbbbccccdddd/targetgroup/devop2-prod-app/1111222233334444"
+    )
+    error_message = "target_value and resource_label must follow the inputs."
+  }
+}
+
+# Launch before terminate: 100% of the desired capacity stays in service,
+# and the group may grow to 200% while new instances warm up.
+run "instance_refresh_launches_before_terminating" {
+  command = plan
+
+  assert {
+    condition = (
+      length(aws_autoscaling_group.this.instance_refresh) == 1 &&
+      aws_autoscaling_group.this.instance_refresh[0].strategy == "Rolling" &&
+      length(aws_autoscaling_group.this.instance_refresh[0].preferences) == 1
+    )
+    error_message = "The group must have one instance_refresh block with the Rolling strategy and preferences."
+  }
+
+  assert {
+    condition = (
+      aws_autoscaling_group.this.instance_refresh[0].preferences[0].min_healthy_percentage == 100 &&
+      aws_autoscaling_group.this.instance_refresh[0].preferences[0].max_healthy_percentage == 200
+    )
+    error_message = "The instance refresh must keep 100% healthy and may grow to 200%."
+  }
+
+  assert {
+    condition = (
+      aws_autoscaling_group.this.instance_refresh[0].preferences[0].max_healthy_percentage -
+      aws_autoscaling_group.this.instance_refresh[0].preferences[0].min_healthy_percentage <= 100
+    )
+    error_message = "max_healthy_percentage minus min_healthy_percentage must not exceed 100 (AWS limit)."
+  }
+
+  # Skip matching does not see code that user data deploys, so every
+  # instance must be replaced.
+  assert {
+    condition     = aws_autoscaling_group.this.instance_refresh[0].preferences[0].skip_matching != true
+    error_message = "skip_matching must not be true."
+  }
+
+  # A launch template change always starts a refresh; no extra trigger.
+  assert {
+    condition     = aws_autoscaling_group.this.instance_refresh[0].triggers == null || length(aws_autoscaling_group.this.instance_refresh[0].triggers) == 0
+    error_message = "The instance refresh needs no extra triggers."
+  }
+
+  assert {
+    condition = (
+      tonumber(aws_autoscaling_group.this.instance_refresh[0].preferences[0].instance_warmup) == 240 &&
+      aws_autoscaling_group.this.default_instance_warmup == 240
+    )
+    error_message = "The refresh warmup and the default instance warmup of the group must both be 240 seconds by default."
+  }
+}
+
+run "warmup_follows_the_input" {
+  command = plan
+
+  variables {
+    instance_warmup_seconds = 120
+  }
+
+  assert {
+    condition = (
+      tonumber(aws_autoscaling_group.this.instance_refresh[0].preferences[0].instance_warmup) == 120 &&
+      aws_autoscaling_group.this.default_instance_warmup == 120
+    )
+    error_message = "Both warmups must follow instance_warmup_seconds."
+  }
+}
+
+# A new release changes artifact_key, which changes the user data and so
+# makes AWS create a new launch template version: the change that starts the
+# instance refresh.
+run "new_artifact_key_changes_the_user_data" {
+  command = plan
+
+  variables {
+    artifact_key = "app/dev/app-ba9876543210.zip"
+    app_version  = "ba9876543210"
+  }
+
+  assert {
+    condition     = output.user_data_script != run.user_data_installs_downloads_and_starts_the_app.user_data_script
+    error_message = "A different artifact_key must give a different boot script."
+  }
+
+  assert {
+    condition     = strcontains(output.user_data_script, "'s3://devop2-artifacts-abc123/app/dev/app-ba9876543210.zip'")
+    error_message = "The boot script must download the new key."
+  }
+}
+
+# 200% of min_size must fit under max_size, so a deploy at the normal size
+# can launch a full set of new instances before it stops the old ones.
+run "rejects_max_size_without_room_for_the_refresh" {
+  command = plan
+
+  variables {
+    min_size = 2
+    max_size = 3
+  }
+
+  expect_failures = [aws_autoscaling_group.this]
+}
+
+run "accepts_max_size_twice_min_size" {
+  command = plan
+
+  variables {
+    min_size = 3
+    max_size = 6
+  }
+
+  assert {
+    condition     = aws_autoscaling_group.this.max_size == 6
+    error_message = "max_size equal to 200% of min_size must be accepted."
+  }
+}
+
+run "rejects_requests_per_target_of_0" {
+  command = plan
+
+  variables {
+    requests_per_target = 0
+  }
+
+  expect_failures = [var.requests_per_target]
+}
+
+run "rejects_fractional_requests_per_target" {
+  command = plan
+
+  variables {
+    requests_per_target = 60.5
+  }
+
+  expect_failures = [var.requests_per_target]
+}
+
+# The full ARN is the usual mistake; the label needs the suffix only.
+run "rejects_alb_arn_instead_of_suffix" {
+  command = plan
+
+  variables {
+    alb_arn_suffix = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:loadbalancer/app/devop2-test-alb/0123456789abcdef"
+  }
+
+  expect_failures = [var.alb_arn_suffix]
+}
+
+run "rejects_target_group_arn_instead_of_suffix" {
+  command = plan
+
+  variables {
+    target_group_arn_suffix = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-test-app/fedcba9876543210"
+  }
+
+  expect_failures = [var.target_group_arn_suffix]
+}
+
+# The two suffixes swapped.
+run "rejects_swapped_suffixes" {
+  command = plan
+
+  variables {
+    alb_arn_suffix          = "targetgroup/devop2-test-app/fedcba9876543210"
+    target_group_arn_suffix = "app/devop2-test-alb/0123456789abcdef"
+  }
+
+  expect_failures = [var.alb_arn_suffix, var.target_group_arn_suffix]
+}
+
+run "rejects_warmup_below_30_seconds" {
+  command = plan
+
+  variables {
+    instance_warmup_seconds = 29
+  }
+
+  expect_failures = [var.instance_warmup_seconds]
+}
+
+run "rejects_warmup_above_900_seconds" {
+  command = plan
+
+  variables {
+    instance_warmup_seconds = 901
+  }
+
+  expect_failures = [var.instance_warmup_seconds]
 }

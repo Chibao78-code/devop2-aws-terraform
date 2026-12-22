@@ -75,11 +75,59 @@ variable "min_size" {
 
 variable "max_size" {
   type        = number
-  description = "Largest number of instances in the group."
+  description = "Largest number of instances in the group. At least twice min_size, so that an instance refresh at the normal size can launch a full set of new instances before it stops the old ones (checked by a precondition on the group)."
 
   validation {
     condition     = floor(var.max_size) == var.max_size && var.max_size >= var.min_size
     error_message = "max_size must be a whole number and at least min_size."
+  }
+}
+
+variable "alb_arn_suffix" {
+  type        = string
+  description = "ARN suffix of the load balancer, app/<name>/<id> (alb_arn_suffix of modules/alb). The first half of the resource label of the scaling metric."
+
+  # The full ARN is the usual mistake: the label takes only the final part.
+  validation {
+    condition     = can(regex("^app/[A-Za-z0-9-]+/[A-Za-z0-9]+$", var.alb_arn_suffix))
+    error_message = "alb_arn_suffix must be the ARN suffix app/<name>/<id>, not the full ARN of the load balancer."
+  }
+}
+
+variable "target_group_arn_suffix" {
+  type        = string
+  description = "ARN suffix of the target group, targetgroup/<name>/<id> (target_group_arn_suffix of modules/alb). The second half of the resource label of the scaling metric."
+
+  validation {
+    condition     = can(regex("^targetgroup/[A-Za-z0-9-]+/[A-Za-z0-9]+$", var.target_group_arn_suffix))
+    error_message = "target_group_arn_suffix must be the ARN suffix targetgroup/<name>/<id>, not the full ARN of the target group."
+  }
+}
+
+variable "requests_per_target" {
+  type        = number
+  description = "Target of the scaling policy: requests per instance per minute, measured by the load balancer metric RequestCountPerTarget. Above the target the group adds instances, below it the group removes them, between min_size and max_size."
+
+  validation {
+    condition     = var.requests_per_target >= 1 && floor(var.requests_per_target) == var.requests_per_target
+    error_message = "requests_per_target must be a whole number of requests per instance per minute, at least 1."
+  }
+}
+
+variable "instance_warmup_seconds" {
+  type        = number
+  description = "Seconds after a new instance is InService before it counts: its metrics join the scaling metric, and the instance refresh treats it as ready and moves on. It must cover the end of the boot after InService (dnf install, download, app start) and two passed health checks of the load balancer."
+  default     = 240
+
+  # Below 30 seconds the refresh could stop an old instance before the new
+  # one answers; above 15 minutes a deploy of 2 instances takes too long.
+  validation {
+    condition = (
+      var.instance_warmup_seconds >= 30 &&
+      var.instance_warmup_seconds <= 900 &&
+      floor(var.instance_warmup_seconds) == var.instance_warmup_seconds
+    )
+    error_message = "instance_warmup_seconds must be a whole number from 30 to 900."
   }
 }
 
