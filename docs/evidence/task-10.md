@@ -51,31 +51,115 @@ An instance refresh with 200% maximum healthy can double the number of instances
 
 ## Drill 1: instance failure
 
-Follow `docs/runbook.md`, "Incident drills (Task 10)". In a second terminal, send one request per second and keep the output:
+Follow `docs/runbook.md`, "Incident drills (Task 10)", drill 1. Times in this section are UTC, as in the runbook.
+
+The drill has two methods. Both are valid, and they expect different numbers of failed requests. Use one of them, or run both one after the other: wait for 2 healthy targets again before the second, and fill in the block of each method you used.
+
+| Method | What it simulates | Expected failed requests |
+|---|---|---|
+| A. CLI (Auto Scaling API) | A planned removal: the group deregisters the instance and waits for the deregistration delay (30 seconds) before it stops it | 0 or very few |
+| B. EC2 console | A crash: the load balancer keeps sending requests until 2 health checks fail (about 20 seconds) | A few |
+
+The runbook commands have no `--region` and use the region of the profile. The commands in this file pass `--region ap-southeast-1`. Check the profile once:
 
 ```text
-> $alb = terraform output -raw alb_dns_name
-> 1..300 | ForEach-Object { "{0:HH:mm:ss} {1}" -f (Get-Date), (curl.exe -s -o NUL -w "%{http_code}" "http://$alb/"); Start-Sleep -Seconds 1 }
-(paste the lines around the failure)
+> aws configure get region --profile devop2
+(paste the value; expected: ap-southeast-1)
 ```
 
-Terminate one instance in the EC2 console (**Instance state**, **Terminate instance**), then record the activity of the group:
+### Request loop and instance choice
+
+Terminal 1, in `envs/dev`: one request per second with a UTC timestamp, logged to `envs/dev/build/` (ignored by Git). If you run both methods, stop the loop after the first one and use another log file name for the second, for example `drill1-console.log`.
 
 ```text
-> aws autoscaling describe-scaling-activities --region ap-southeast-1 --auto-scaling-group-name devop2-dev-app --max-items 5 --query "Activities[].[StartTime,StatusCode,Description]" --output table
+> $dns = terraform output -raw alb_dns_name
+> $log = "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev\build\drill1.log"
+> while ($true) { $c = curl.exe -s -o NUL -m 5 -w "%{http_code}" "http://$dns/"; "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $c" | Tee-Object -FilePath $log -Append; Start-Sleep -Seconds 1 }
+```
+
+Terminal 2: pick one instance ID.
+
+```text
+> aws autoscaling describe-auto-scaling-groups --region ap-southeast-1 --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,HealthStatus]" --output table
 (paste the table)
 ```
 
-| Event | Time |
-|---|---|
-| Instance terminated (ID: `i-...`) | |
-| Target marked unhealthy or draining | |
-| The group starts a replacement | |
-| Replacement healthy in the target group | |
+Read-only commands to watch the targets during either method. `$tg` holds the account ID: do not paste it.
 
-- [ ] The site kept answering during the drill. Failed requests (status other than 200): ___
+```text
+> $tg = aws elbv2 describe-target-groups --region ap-southeast-1 --names devop2-dev-app --query "TargetGroups[0].TargetGroupArn" --output text
+> aws elbv2 describe-target-health --region ap-southeast-1 --target-group-arn $tg --query "TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]" --output table
+(paste the table at the moment the target leaves, and again when 2 targets are healthy)
+```
+
+### Method A: CLI
+
+- [ ] I used this method
+
+Changes AWS; run it yourself. `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html)).
+
+```text
+> aws autoscaling terminate-instance-in-auto-scaling-group --region ap-southeast-1 --instance-id <instance-id> --no-should-decrement-desired-capacity
+(paste the output)
+```
+
+| Event | Time (UTC) |
+|---|---|
+| Termination request sent (ID: `i-...`) | |
+| Target `draining` | |
+| Instance stopped (state `shutting-down` or `terminated`) | |
+| The group starts a replacement (`Launching a new EC2 instance`) | |
+| Replacement `healthy` in the target group | |
+
+```text
+> (Select-String -Path $log -Pattern " 200$" -NotMatch).Count
+(paste the count)
+```
+
+- [ ] The target went `draining` before the instance stopped. The AWS documentation states this for scale-in events and does not name this API call, so record what you saw: yes / no
+- [ ] Failed requests (lines other than 200): ___ (expected 0 or very few)
+
+### Method B: EC2 console
+
+- [ ] I used this method
+
+Changes AWS; do it yourself. EC2 console, **Instances**, select the instance, **Instance state**, **Terminate**.
+
+```text
+(write the instance ID and the UTC time of the click)
+```
+
+| Event | Time (UTC) |
+|---|---|
+| Terminate clicked (ID: `i-...`) | |
+| Target `unhealthy` or `draining` | |
+| The group starts a replacement (`Launching a new EC2 instance`) | |
+| Replacement `healthy` in the target group | |
+
+```text
+> (Select-String -Path $log -Pattern " 200$" -NotMatch).Count
+(paste the count)
+```
+
+- [ ] Failed requests (lines other than 200): ___ (expected a few)
+
+### Results for both methods
+
+Stop the loop with Ctrl+C, then record the activity of the group:
+
+```text
+> aws autoscaling describe-scaling-activities --region ap-southeast-1 --auto-scaling-group-name devop2-dev-app --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table
+(paste the table)
+```
+
+```text
+(paste the lines of the request log around the failure)
+```
+
+- [ ] The site kept answering during the drill: the failed requests of each method used are recorded above
 - [ ] The group launched a replacement without any manual step
 - [ ] The target group returned to 2 healthy targets
+- [ ] The postmortem below names the method used
 
 ## Drill 2: scale out and in
 
