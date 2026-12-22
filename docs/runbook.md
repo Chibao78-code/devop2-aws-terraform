@@ -122,6 +122,8 @@ terraform destroy
 
 Check the Billing console the next day.
 
+After the destroy, the EC2 console (**Load balancers**) shows no `devop2-<env>-alb`, and the VPC console shows no NAT gateway in the Available state and no Elastic IP with the tag `Project = devop2`. A load balancer with deletion protection on (prod, Task 11) cannot be deleted; see "Tear down prod".
+
 ## Local quality checks
 
 ```powershell
