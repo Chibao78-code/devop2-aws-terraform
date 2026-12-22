@@ -89,6 +89,7 @@ resource "aws_subnet" "private" {
 # A public NAT gateway needs an Elastic IP, which AWS bills per hour as a
 # public IPv4 address until the address is released.
 resource "aws_eip" "nat" {
+  # checkov:skip=CKV2_AWS_19: False positive. Every Elastic IP is the allocation_id of the NAT gateway with the same AZ key; with two keys Checkov 3.4.15 links only one of them. See ADR 0007.
   for_each = toset(local.nat_azs)
 
   domain = "vpc"
@@ -102,9 +103,10 @@ resource "aws_eip" "nat" {
 # connections (packages, SSM) without having a public address. It sits in the
 # public subnet of its AZ.
 resource "aws_nat_gateway" "this" {
-  # One NAT gateway per Elastic IP, with the same AZ keys. Looping over the
-  # Elastic IPs also lets Checkov link each one to its NAT gateway
-  # (CKV2_AWS_19); a reference written as aws_eip.nat[each.key] does not.
+  # One NAT gateway per Elastic IP, with the same AZ keys. With one key,
+  # looping over the Elastic IPs lets Checkov link the Elastic IP to its NAT
+  # gateway (CKV2_AWS_19); a reference written as aws_eip.nat[each.key] does
+  # not. With two keys (prod) Checkov links only one, hence the skip above.
   for_each = aws_eip.nat
 
   # "public" is the provider default; it is set here so the intent is visible

@@ -67,6 +67,7 @@ The NAT gateways and their Elastic IPs are billed per hour while they exist, eve
 Recorded in [ADR 0007](../../docs/adr/0007-checkov-exceptions.md):
 
 - `CKV2_AWS_11`: VPC flow logs
+- `CKV2_AWS_19`: Elastic IP attached to an instance. A false positive with one NAT gateway per AZ: each Elastic IP is the `allocation_id` of the NAT gateway with the same AZ key, which the check accepts, but Checkov 3.4.15 links only one of the two
 
 ## Tests
 
