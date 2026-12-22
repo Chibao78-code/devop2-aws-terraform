@@ -7,8 +7,9 @@
 #   again.
 # - plan-prod: plans prod with the read-only role devop2-ci-plan, writes the
 #   plan to the job summary for the reviewer, then encrypts the saved plan
-#   and uploads it for one day. While prod is torn down (empty state) it
-#   makes no plan, unless a manual run sets create_prod.
+#   and uploads it for one day. While prod is torn down (empty state) a push
+#   makes no plan; a manual run (workflow_dispatch) plans prod even from an
+#   empty state, which is how prod is built for the first time.
 # - deploy-prod: waits in the GitHub environment prod until a required
 #   reviewer approves, then deploys exactly the saved plan with the role
 #   devop2-ci-apply-prod.
@@ -25,13 +26,9 @@ on:
   push:
     branches:
       - main
+  # No inputs: starting a run by hand is itself the request to plan prod from
+  # an empty state. Only accounts with write access can start it.
   workflow_dispatch:
-    # checkov:skip=CKV_GHA_7: The boolean input create_prod changes no build output: the plan and the release zip come from the commit alone. It only lets a manual run plan prod from an empty state, and that plan still waits for a required reviewer. See docs/adr/0007-checkov-exceptions.md.
-    inputs:
-      create_prod:
-        description: "Plan prod even when its state is empty: the first deployment of prod, or a rebuild after a teardown"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -210,13 +207,11 @@ jobs:
 
       # While prod is torn down, every merge would otherwise plan a full
       # create and ask for an approval that rebuilds prod. Only a manual run
-      # with create_prod plans from an empty state. On a push, inputs is empty,
-      # so CREATE_PROD is an empty string.
+      # plans from an empty state; a push to main skips the plan.
       - name: Check whether prod is deployed
         id: state
         env:
           EVENT_NAME: ${{ github.event_name }}
-          CREATE_PROD: ${{ inputs.create_prod }}
         run: |
           # A missing state object makes state list fail with "No state file
           # was found!" (Terraform v1.17.3, internal/command/state_list.go); a
@@ -233,11 +228,11 @@ jobs:
 
           if [ -n "${resources}" ]; then
             echo "plan=true" >> "${GITHUB_OUTPUT}"
-          elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${CREATE_PROD}" = "true" ]; then
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
             echo "plan=true" >> "${GITHUB_OUTPUT}"
           else
             echo "plan=false" >> "${GITHUB_OUTPUT}"
-            printf '## Terraform plan: prod\n\nskipped: prod state is empty\n\nTo build prod, run this workflow by hand on main with create_prod checked.\n' >> "${GITHUB_STEP_SUMMARY}"
+            printf '## Terraform plan: prod\n\nskipped: prod state is empty\n\nTo build prod, run this workflow by hand on main (Actions, CD, Run workflow).\n' >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       # -detailed-exitcode: 0 means no changes, 2 means changes, 1 means an

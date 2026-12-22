@@ -164,7 +164,7 @@ test('cd.yml is ASCII only, uses LF line endings and holds no account ID', () =>
   assert.equal(/arn:aws:iam::/.test(text), false, 'role ARNs come from repository variables');
 });
 
-test('the only triggers are a push to main and a manual run with the boolean input create_prod', () => {
+test('the only triggers are a push to main and a manual run without inputs', () => {
   const all = lines(cdPath);
   const keys = childLines(all, 'on:').map((line) => line.trim()).filter((line) => !line.startsWith('#'));
   assert.deepEqual(keys, [
@@ -172,14 +172,14 @@ test('the only triggers are a push to main and a manual run with the boolean inp
     'branches:',
     '- main',
     'workflow_dispatch:',
-    'inputs:',
-    'create_prod:',
-    childLines(all, '      create_prod:').find((l) => l.trim().startsWith('description:')).trim(),
-    'type: boolean',
-    'default: false',
   ]);
   assert.equal(all.some((line) => /pull_request|workflow_run|issue_comment|schedule:|repository_dispatch/.test(line)), false,
     'no trigger that someone outside the repository can start');
+  // A manual run is itself the signal to plan an empty prod state, so the
+  // run takes no user parameter (Checkov CKV_GHA_7 passes without a skip).
+  assert.equal(all.some((line) => /^\s*inputs:|inputs\.|create_prod/.test(line)), false,
+    'workflow_dispatch has no inputs, and nothing reads one');
+  assert.equal(all.some((line) => /checkov:skip/.test(line)), false, 'no Checkov skip in cd.yml');
 });
 
 test('the workflow has exactly the jobs deploy-dev, plan-prod and deploy-prod', () => {
@@ -301,16 +301,31 @@ test('plan-prod plans with the read-only role, after deploy-dev succeeded or was
     ["has_changes: ${{ steps.plan.outputs.has_changes == 'true' }}"]);
 });
 
-test('plan-prod skips the plan on an empty prod state unless a manual run sets create_prod', () => {
+test('plan-prod skips the plan on an empty prod state, except in a manual run', () => {
   const job = jobLines('plan-prod');
   const state = steps(job).find((step) => step.some((line) => /terraform state list/.test(line)));
   assert.ok(state, 'a step runs terraform state list');
   const stateText = state.join('\n');
   assert.ok(stateText.includes('        id: state'));
-  assert.ok(stateText.includes('          CREATE_PROD: ${{ inputs.create_prod }}'));
-  assert.ok(stateText.includes('          EVENT_NAME: ${{ github.event_name }}'));
-  assert.match(stateText, /\[ "\$\{EVENT_NAME\}" = "workflow_dispatch" \] && \[ "\$\{CREATE_PROD\}" = "true" \]/);
+  assert.deepEqual(childLines(state, '        env:').map((l) => l.trim()),
+    ['EVENT_NAME: ${{ github.event_name }}'], 'the event name is the only input of the step');
+  // Three outcomes, in this order: resources in the state, then a manual run,
+  // then the skip. A push to main with an empty state ends in the skip.
+  const script = runScripts(state)[0].text;
+  const branches = script.split('\n').map((l) => l.trim()).filter((l) => /^(if|elif|else)\b/.test(l));
+  const decision = branches.slice(branches.findIndex((l) => l.includes('"${resources}"')));
+  assert.deepEqual(decision, [
+    'if [ -n "${resources}" ]; then',
+    'elif [ "${EVENT_NAME}" = "workflow_dispatch" ]; then',
+    'else',
+  ]);
+  const afterManual = script.slice(script.indexOf('elif [ "${EVENT_NAME}" = "workflow_dispatch" ]'));
+  assert.match(afterManual.split('\n')[1], /^\s*echo "plan=true" >> "\$\{GITHUB_OUTPUT\}"$/,
+    'a manual run plans prod even when its state is empty');
+  assert.match(script.slice(script.lastIndexOf('else')), /echo "plan=false" >> "\$\{GITHUB_OUTPUT\}"/,
+    'any other event with an empty state makes no plan');
   assert.match(stateText, /skipped: prod state is empty/);
+  assert.match(stateText, /run this workflow by hand on main/);
   assert.match(stateText, /GITHUB_STEP_SUMMARY/);
   assert.match(stateText, /No state file was found/, 'a missing state object counts as empty');
 
