@@ -1,7 +1,8 @@
 # The permissions boundary for workload roles and the two deployment roles of
-# CI, devop2-ci-apply-dev and devop2-ci-apply-prod (Task 14). The AWS
-# provider is mocked, so no credentials are needed. The random provider runs
-# for real.
+# CI, devop2-ci-apply-dev and devop2-ci-apply-prod (Task 14), with their
+# inline policies, including protect-bootstrap, which keeps them away from
+# the bootstrap resources. The AWS provider is mocked, so no credentials are
+# needed. The random provider runs for real.
 #
 # 123456789012 is the example account ID of the AWS documentation, not a real
 # account. The subject prefix is an example in the immutable format
@@ -295,15 +296,18 @@ run "apply_roles_have_power_user_access_and_exact_policy_lists" {
       toset(aws_iam_role_policies_exclusive.ci_apply[env].policy_names) == toset([
         aws_iam_role_policy.ci_apply_iam[env].name,
         aws_iam_role_policy.ci_apply_state[env].name,
+        aws_iam_role_policy.ci_apply_protect_bootstrap[env].name,
       ])
     ])
-    error_message = "The IAM policy and the state policy must be the only inline policies of each apply role."
+    error_message = "The IAM policy, the state policy and protect-bootstrap must be the only inline policies of each apply role."
   }
 
   assert {
     condition = alltrue([
       for env in ["dev", "prod"] :
-      aws_iam_role_policy.ci_apply_iam[env].role == "devop2-ci-apply-${env}" && aws_iam_role_policy.ci_apply_state[env].role == "devop2-ci-apply-${env}"
+      aws_iam_role_policy.ci_apply_iam[env].role == "devop2-ci-apply-${env}" &&
+      aws_iam_role_policy.ci_apply_state[env].role == "devop2-ci-apply-${env}" &&
+      aws_iam_role_policy.ci_apply_protect_bootstrap[env].role == "devop2-ci-apply-${env}"
     ])
     error_message = "Each inline policy must belong to the apply role of its environment."
   }
@@ -635,6 +639,349 @@ run "state_access_only_for_the_own_environment" {
       ]
     ]))
     error_message = "No Deny statement of a state policy may cover the own environment."
+  }
+}
+
+# --- Bootstrap protection -----------------------------------------------------
+# PowerUserAccess reaches the settings of every bootstrap resource outside
+# IAM. The inline policy protect-bootstrap denies the writes that could
+# remove a control: bucket settings, the alert key and topic, the artifacts
+# parameter, the budget, the CI roles and the OIDC provider.
+#
+# IAM matches * in an action or a resource against any characters. The
+# expressions below turn a pattern into a regular expression (dots escaped,
+# * as .*) and try it on the requests that a deployment makes or must never
+# make.
+
+run "protect_bootstrap_holds_only_plain_deny_statements" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role_policy.ci_apply_protect_bootstrap[env].name == "protect-bootstrap"
+    ])
+    error_message = "Each apply role must have the inline policy protect-bootstrap."
+  }
+
+  # No Condition, NotAction or NotResource: a condition could let a request
+  # through, and NotAction or NotResource would turn the Deny around.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement :
+        s.Effect == "Deny" && toset(keys(s)) == toset(["Sid", "Effect", "Action", "Resource"])
+      ]
+    ]))
+    error_message = "Every statement of protect-bootstrap must be a plain Deny with Sid, Effect, Action and Resource only."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy == aws_iam_role_policy.ci_apply_protect_bootstrap["prod"].policy
+    error_message = "Both apply roles must protect the same bootstrap resources."
+  }
+
+  # One statement per group: the buckets, the alert key, the alert topic, the
+  # parameter, the budget, the CI roles and the OIDC provider. Each one names
+  # the actions of one service and no "*" resource.
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement) == 7
+    error_message = "protect-bootstrap must have one statement for each of the seven groups of bootstrap resources."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement :
+      length(distinct([for a in flatten([s.Action]) : split(":", a)[0]])) == 1 && !contains(flatten([s.Resource]), "*")
+    ])
+    error_message = "Each statement of protect-bootstrap must name the actions of one service, on named resources only."
+  }
+}
+
+run "protect_bootstrap_denies_the_settings_of_both_buckets" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if toset(flatten([s.Resource])) == toset([
+          "arn:aws:s3:::${output.state_bucket_name}",
+          "arn:aws:s3:::${output.artifacts_bucket_name}",
+        ]) && alltrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must have one S3 statement on exactly the state bucket and the artifacts bucket."
+  }
+
+  # A bucket ARN has no slash. Without /* the Deny covers the bucket and its
+  # settings, never an object in it.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : [
+          for r in flatten([s.Resource]) : !strcontains(r, "/")
+        ]
+        if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+      ]
+    ]))
+    error_message = "No S3 resource of protect-bootstrap may contain a slash: the Deny covers buckets, not objects."
+  }
+
+  # Every bucket-level write is matched by an action of the S3 statement.
+  # Several APIs share one action (Service Authorization Reference for Amazon
+  # S3): DeleteBucketLifecycle needs s3:PutLifecycleConfiguration,
+  # DeleteBucketEncryption s3:PutEncryptionConfiguration and
+  # DeletePublicAccessBlock s3:PutBucketPublicAccessBlock.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : [
+          for wanted in [
+            "s3:DeleteBucket",
+            "s3:DeleteBucketPolicy",
+            "s3:PutBucketPolicy",
+            "s3:PutBucketVersioning",
+            "s3:PutBucketPublicAccessBlock",
+            "s3:PutBucketOwnershipControls",
+            "s3:PutBucketAcl",
+            "s3:PutBucketObjectLockConfiguration",
+            "s3:PutBucketTagging",
+            "s3:PutBucketLogging",
+            "s3:PutBucketNotification",
+            "s3:PutLifecycleConfiguration",
+            "s3:PutEncryptionConfiguration",
+            "s3:PutReplicationConfiguration",
+            "s3:PutAccelerateConfiguration",
+            "s3:PutIntelligentTieringConfiguration",
+            "s3:PutInventoryConfiguration",
+            "s3:PutAnalyticsConfiguration",
+            "s3:PutMetricsConfiguration",
+          ] :
+          anytrue([for a in flatten([s.Action]) : can(regex(format("^%s$", replace(a, "*", ".*")), wanted))])
+        ]
+        if contains(flatten([s.Resource]), "arn:aws:s3:::${output.state_bucket_name}")
+      ]
+    ]))
+    error_message = "The S3 statement must deny every bucket-level write: deletion, policy, versioning, public access block, ownership, ACL, object lock, tags, logging, notifications, lifecycle, encryption, replication and the other bucket configurations."
+  }
+}
+
+# The release object and the own state stay writable: no Deny of the three
+# inline policies of a role matches an object action on app/<env>/* or on
+# <env>/terraform.tfstate and its lock.
+run "deploy_roles_still_write_their_release_and_state" {
+  command = apply
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in flatten([
+          jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement,
+          jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement,
+          jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement,
+          ]) : [
+          for r in flatten([s.Resource]) : [
+            for target in [
+              format("arn:aws:s3:::%s/app/%s/app-0123456789ab.zip", output.artifacts_bucket_name, env),
+              format("arn:aws:s3:::%s/%s/terraform.tfstate", output.state_bucket_name, env),
+              format("arn:aws:s3:::%s/%s/terraform.tfstate.tflock", output.state_bucket_name, env),
+            ] :
+            !can(regex(format("^%s$", replace(replace(r, ".", "\\."), "*", ".*")), target))
+          ]
+        ]
+        if s.Effect == "Deny" && anytrue(flatten([
+          for a in flatten([s.Action]) : [
+            for needed in ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObject", "s3:DeleteObject"] :
+            can(regex(format("^%s$", replace(a, "*", ".*")), needed))
+          ]
+        ]))
+      ]
+    ]))
+    error_message = "No Deny of an apply role may cover the object actions on its own release (app/<env>/*), its state or its lock."
+  }
+
+  # No action pattern of protect-bootstrap matches an object action, so even
+  # a resource with /* added later would not block a release.
+  assert {
+    condition = alltrue(flatten([
+      for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement : [
+        for a in flatten([s.Action]) : [
+          for needed in ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObject", "s3:DeleteObject", "s3:ListBucket"] :
+          !can(regex(format("^%s$", replace(a, "*", ".*")), needed))
+        ]
+      ]
+    ]))
+    error_message = "No action of protect-bootstrap may match s3:PutObject, s3:PutObjectTagging, s3:GetObject, s3:DeleteObject or s3:ListBucket."
+  }
+}
+
+run "protect_bootstrap_denies_changes_to_the_alerts_the_parameter_and_the_budget" {
+  command = apply
+
+  # kms:DeleteAlias and kms:UpdateAlias are checked on the alias and on the
+  # key (Service Authorization Reference for AWS KMS).
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if toset(flatten([s.Resource])) == toset([aws_kms_key.alerts.arn, aws_kms_alias.alerts.arn]) &&
+        length(setsubtract(toset([
+          "kms:ScheduleKeyDeletion",
+          "kms:DisableKey",
+          "kms:PutKeyPolicy",
+          "kms:DeleteAlias",
+          "kms:UpdateAlias",
+          "kms:DisableKeyRotation",
+        ]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny kms:ScheduleKeyDeletion, kms:DisableKey, kms:PutKeyPolicy, kms:DeleteAlias, kms:UpdateAlias and kms:DisableKeyRotation on the alert key and its alias."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist([aws_sns_topic.alerts.arn]) &&
+        length(setsubtract(toset([
+          "sns:DeleteTopic",
+          "sns:SetTopicAttributes",
+          "sns:AddPermission",
+          "sns:RemovePermission",
+          "sns:Subscribe",
+          "sns:Unsubscribe",
+          "sns:SetSubscriptionAttributes",
+        ]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny deleting the alert topic, changing its attributes, permissions and subscriptions, on the topic devop2-alerts."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist([aws_ssm_parameter.artifacts_bucket_name.arn]) &&
+        toset(flatten([s.Action])) == toset(["ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"])
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny ssm:PutParameter, ssm:DeleteParameter and ssm:DeleteParameters on /devop2/artifacts-bucket-name only."
+  }
+
+  # Budgets supports resource-level permissions: budget/<name>, and
+  # budget/<name>/action/<id> for budget actions (Service Authorization
+  # Reference for AWS Budget Service). ModifyBudget covers creating,
+  # updating and deleting the budget, its notifications and subscribers.
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if toset(flatten([s.Resource])) == toset([aws_budgets_budget.monthly.arn, "${aws_budgets_budget.monthly.arn}/action/*"]) &&
+        length(setsubtract(toset([
+          "budgets:ModifyBudget",
+          "budgets:TagResource",
+          "budgets:UntagResource",
+          "budgets:CreateBudgetAction",
+          "budgets:UpdateBudgetAction",
+          "budgets:DeleteBudgetAction",
+          "budgets:ExecuteBudgetAction",
+        ]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny the budget writes, budgets:ModifyBudget first, on the budget and its budget actions."
+  }
+}
+
+run "protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist(["arn:aws:iam::123456789012:role/devop2-ci-*"]) &&
+        length(setsubtract(toset([
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:UpdateRole",
+          "iam:UpdateRoleDescription",
+          "iam:UpdateAssumeRolePolicy",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRolePermissionsBoundary",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:PassRole",
+        ]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny every IAM write on role/devop2-ci-*: create, delete, update, trust, inline and managed policies, boundary, tags and PassRole."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : s
+        if tolist(flatten([s.Resource])) == tolist([aws_iam_openid_connect_provider.github.arn]) &&
+        length(setsubtract(toset([
+          "iam:DeleteOpenIDConnectProvider",
+          "iam:UpdateOpenIDConnectProviderThumbprint",
+          "iam:AddClientIDToOpenIDConnectProvider",
+          "iam:RemoveClientIDFromOpenIDConnectProvider",
+          "iam:TagOpenIDConnectProvider",
+          "iam:UntagOpenIDConnectProvider",
+        ]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "protect-bootstrap must deny deleting and changing the GitHub OIDC provider."
+  }
+
+  # The role pattern covers the three CI roles, including the role itself.
+  assert {
+    condition = alltrue([
+      for target in [
+        "arn:aws:iam::123456789012:role/devop2-ci-plan",
+        "arn:aws:iam::123456789012:role/devop2-ci-apply-dev",
+        "arn:aws:iam::123456789012:role/devop2-ci-apply-prod",
+      ] :
+      anytrue(flatten([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap["dev"].policy).Statement : [
+          for r in flatten([s.Resource]) : can(regex(format("^%s$", replace(replace(r, ".", "\\."), "*", ".*")), target))
+        ]
+        if contains(flatten([s.Action]), "iam:PutRolePolicy")
+      ]))
+    ])
+    error_message = "The IAM Deny must cover devop2-ci-plan, devop2-ci-apply-dev and devop2-ci-apply-prod."
+  }
+
+  # The app role and its instance profile, which a deployment creates and
+  # changes, stay outside every resource of protect-bootstrap.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_protect_bootstrap[env].policy).Statement : [
+          for r in flatten([s.Resource]) : [
+            for target in [
+              format("arn:aws:iam::123456789012:role/devop2-%s-app", env),
+              format("arn:aws:iam::123456789012:instance-profile/devop2-%s-app", env),
+            ] :
+            !can(regex(format("^%s$", replace(replace(r, ".", "\\."), "*", ".*")), target))
+          ]
+        ]
+      ]
+    ]))
+    error_message = "protect-bootstrap must not cover the app role or the instance profile of an environment."
   }
 }
 

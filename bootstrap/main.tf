@@ -669,6 +669,150 @@ resource "aws_iam_role_policy" "ci_apply_state" {
   })
 }
 
+# PowerUserAccess reaches every bootstrap resource outside IAM, and a policy
+# attached later could reach the IAM ones too. A deployment of dev or prod
+# never needs to change them: the roots only read the parameter, the topic
+# and the boundary through data sources. These Deny statements win over every
+# Allow, so a deployment role cannot weaken the state and artifacts buckets,
+# silence the alerts, point the environments at another bucket, remove the
+# budget or change the CI roles and their OIDC provider.
+#
+# Action names and resource types from the Service Authorization Reference
+# for Amazon S3, AWS KMS, Amazon SNS, AWS Systems Manager, AWS Budget Service
+# and IAM (read 2026-12-22). Every ARN comes from a resource of this root.
+resource "aws_iam_role_policy" "ci_apply_protect_bootstrap" {
+  for_each = local.ci_apply_environments
+
+  name = "protect-bootstrap"
+  role = aws_iam_role.ci_apply[each.key].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Bucket-level writes only, on the bucket ARNs without /*: the objects
+        # stay writable, so a deployment still uploads app/<env>/* and writes
+        # its state. Several APIs share one action: DeleteBucketLifecycle
+        # needs s3:PutLifecycleConfiguration, DeleteBucketEncryption
+        # s3:PutEncryptionConfiguration, DeletePublicAccessBlock
+        # s3:PutBucketPublicAccessBlock and DeleteBucketReplication
+        # s3:PutReplicationConfiguration.
+        Sid    = "DenyBootstrapBucketSettings"
+        Effect = "Deny"
+        Action = [
+          "s3:DeleteBucket*",
+          "s3:PutBucket*",
+          "s3:PutAccelerateConfiguration",
+          "s3:PutAnalyticsConfiguration",
+          "s3:PutEncryptionConfiguration",
+          "s3:PutIntelligentTieringConfiguration",
+          "s3:PutInventoryConfiguration",
+          "s3:PutLifecycleConfiguration",
+          "s3:PutMetricsConfiguration",
+          "s3:PutReplicationConfiguration",
+        ]
+        Resource = [local.state_bucket_arn, local.artifacts_bucket_arn]
+      },
+      {
+        # DeleteAlias and UpdateAlias are checked on the alias and on the key.
+        Sid    = "DenyAlertKeyChanges"
+        Effect = "Deny"
+        Action = [
+          "kms:DeleteAlias",
+          "kms:DisableKey",
+          "kms:DisableKeyRotation",
+          "kms:PutKeyPolicy",
+          "kms:ScheduleKeyDeletion",
+          "kms:UpdateAlias",
+        ]
+        Resource = [aws_kms_key.alerts.arn, aws_kms_alias.alerts.arn]
+      },
+      {
+        # SetSubscriptionAttributes too: a filter policy on the email
+        # subscription would drop every alarm without an error.
+        Sid    = "DenyAlertTopicChanges"
+        Effect = "Deny"
+        Action = [
+          "sns:AddPermission",
+          "sns:DeleteTopic",
+          "sns:RemovePermission",
+          "sns:SetSubscriptionAttributes",
+          "sns:SetTopicAttributes",
+          "sns:Subscribe",
+          "sns:Unsubscribe",
+        ]
+        Resource = [aws_sns_topic.alerts.arn]
+      },
+      {
+        # The roots read this parameter to find the artifacts bucket.
+        Sid    = "DenyArtifactsParameterChanges"
+        Effect = "Deny"
+        Action = [
+          "ssm:DeleteParameter",
+          "ssm:DeleteParameters",
+          "ssm:PutParameter",
+        ]
+        Resource = [aws_ssm_parameter.artifacts_bucket_name.arn]
+      },
+      {
+        # Budgets supports resource-level permissions: budget/<name>, and
+        # budget/<name>/action/<id> for budget actions. ModifyBudget covers
+        # creating, updating and deleting the budget, its notifications and
+        # its subscribers.
+        Sid    = "DenyBudgetChanges"
+        Effect = "Deny"
+        Action = [
+          "budgets:CreateBudgetAction",
+          "budgets:DeleteBudgetAction",
+          "budgets:ExecuteBudgetAction",
+          "budgets:ModifyBudget",
+          "budgets:TagResource",
+          "budgets:UntagResource",
+          "budgets:UpdateBudgetAction",
+        ]
+        Resource = [aws_budgets_budget.monthly.arn, "${aws_budgets_budget.monthly.arn}/action/*"]
+      },
+      {
+        # The CI roles, the deployment role itself included. The Allow
+        # statements of manage-workload-roles name devop2-<env>-* only; this
+        # Deny also holds against a policy attached by hand later.
+        Sid    = "DenyCiRoleChanges"
+        Effect = "Deny"
+        Action = [
+          "iam:AttachRolePolicy",
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:DeleteRolePermissionsBoundary",
+          "iam:DeleteRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:PassRole",
+          "iam:PutRolePermissionsBoundary",
+          "iam:PutRolePolicy",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:UpdateAssumeRolePolicy",
+          "iam:UpdateRole",
+          "iam:UpdateRoleDescription",
+        ]
+        Resource = ["${local.iam_arn_prefix}:role/devop2-ci-*"]
+      },
+      {
+        Sid    = "DenyOidcProviderChanges"
+        Effect = "Deny"
+        Action = [
+          "iam:AddClientIDToOpenIDConnectProvider",
+          "iam:DeleteOpenIDConnectProvider",
+          "iam:RemoveClientIDFromOpenIDConnectProvider",
+          "iam:TagOpenIDConnectProvider",
+          "iam:UntagOpenIDConnectProvider",
+          "iam:UpdateOpenIDConnectProviderThumbprint",
+        ]
+        Resource = [aws_iam_openid_connect_provider.github.arn]
+      },
+    ]
+  })
+}
+
 resource "aws_iam_role_policy_attachments_exclusive" "ci_apply" {
   for_each = local.ci_apply_environments
 
@@ -683,5 +827,6 @@ resource "aws_iam_role_policies_exclusive" "ci_apply" {
   policy_names = [
     aws_iam_role_policy.ci_apply_iam[each.key].name,
     aws_iam_role_policy.ci_apply_state[each.key].name,
+    aws_iam_role_policy.ci_apply_protect_bootstrap[each.key].name,
   ]
 }
