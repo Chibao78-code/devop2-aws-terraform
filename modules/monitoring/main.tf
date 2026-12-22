@@ -86,4 +86,15 @@ resource "aws_cloudwatch_metric_alarm" "this" {
   actions_enabled = true
   alarm_actions   = [var.alarm_topic_arn]
   ok_actions      = [var.alarm_topic_arn]
+
+  lifecycle {
+    # PutMetricAlarm accepts period x evaluation periods up to 604,800 seconds
+    # (7 days), and up to 86,400 seconds (1 day) when the period is shorter
+    # than 3,600 seconds. Without this check a longer window passes the plan
+    # and fails only during the deployment.
+    precondition {
+      condition     = each.value.period * each.value.evaluation_periods <= (each.value.period < 3600 ? 86400 : 604800)
+      error_message = "The alarm ${var.name_prefix}-${each.value.name} watches ${each.value.evaluation_periods} periods of ${each.value.period} seconds, ${each.value.period * each.value.evaluation_periods} seconds in total. CloudWatch allows at most 86400 seconds when the period is shorter than 3600 seconds, and at most 604800 seconds otherwise."
+    }
+  }
 }

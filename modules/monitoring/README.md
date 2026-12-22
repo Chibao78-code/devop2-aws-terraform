@@ -13,10 +13,12 @@ Four CloudWatch alarms for one environment: unhealthy targets, 5XX errors from t
 
 Every alarm uses `GreaterThanOrEqualToThreshold`, `alarm_actions` and `ok_actions` set to `[alarm_topic_arn]`, and no `insufficient_data_actions`: a new or torn-down environment has no data, and that is not worth an email.
 
+CloudWatch runs the OK actions on every change into OK "from any other state" ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), `OKActions`), and that includes INSUFFICIENT_DATA. A new alarm starts in INSUFFICIENT_DATA, so every deployment that creates the alarms sends up to four OK emails: three within a few minutes and the CPU one after about 10 minutes. They report no incident. An OK email that ends an incident follows an ALARM email of the same alarm; the email shows the previous state (the `OldStateValue` field of the notification, `ALARM` instead of `INSUFFICIENT_DATA`; where the plain-text email shows it: to verify on the first email).
+
 Why these settings, with sources (read 2026-12-22):
 
 - Metric names, statistics and dimensions come from [CloudWatch metrics for your Application Load Balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html). The `LoadBalancer` dimension is `app/<name>/<id>` and the `TargetGroup` dimension is `targetgroup/<name>/<id>`, the last parts of the ARNs, which is what the `alb_arn_suffix` and `target_group_arn_suffix` outputs of `modules/alb` hold.
-- The 5XX counts are reported only when they are not zero, so a minute without errors has no data point. `notBreaching` reads a missing point as "no errors". `UnHealthyHostCount` is reported only while targets are registered; with no target there is nothing unhealthy to report, and the `elb_5xx` alarm catches the 503 responses.
+- The ALB metrics page gives a reporting rule for each metric. `HTTPCode_ELB_5XX_Count` is reported only when it is not zero, so a minute without load balancer errors has no data point. `HTTPCode_Target_5XX_Count` is reported while targets are registered. Either way, a minute without 5XX responses has no data point that breaches the threshold, and `notBreaching` reads a missing point as "no errors". `UnHealthyHostCount` is reported only while targets are registered; with no target there is nothing unhealthy to report, and the `elb_5xx` alarm catches the 503 responses.
 - For `UnHealthyHostCount` AWS recommends `Minimum` to alarm only when every load balancer node sees the target as unhealthy, and `Maximum` or `Average` to hear about possible problems early. This module uses `Maximum`, so a single failed target is reported within about two minutes.
 - `AutoScalingGroupName` is available for EC2 metrics with basic monitoring ([EC2 metric dimensions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/viewing_metrics_with_cloudwatch.html#ec2-cloudwatch-dimensions)). The launch template of `modules/compute` keeps detailed monitoring off, so EC2 sends a data point every 5 minutes, and the CPU period is at least 300 seconds. `missing` keeps the alarm in its last state when no instance reports CPU; the other alarms report a group without instances.
 
@@ -64,7 +66,7 @@ module "monitoring" {
 | `cpu_period_seconds` | `number` | `300` | Period of the CPU alarm. A multiple of 60, at least 300 (basic monitoring) |
 | `cpu_evaluation_periods` | `number` | `2` | Periods in a row. Whole number, at least 1 |
 
-A standard resolution alarm takes a period that is a multiple of 60 seconds ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), `Period`).
+A standard resolution alarm takes a period that is a multiple of 60 seconds ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), `Period`). The same page limits the evaluation window, period times evaluation periods, to 86,400 seconds (one day) when the period is shorter than 3,600 seconds, and to 604,800 seconds (seven days) otherwise. A precondition on the alarms checks this during the plan, so `cpu_period_seconds = 300` with `cpu_evaluation_periods = 289` fails before anything is deployed.
 
 ## Outputs
 
@@ -92,3 +94,5 @@ terraform test
 - the names, the comparison operator, the default thresholds and periods, and `treat_missing_data`;
 - that custom thresholds, periods and evaluation periods reach the alarms;
 - that a topic name instead of an ARN, a full load balancer ARN, a load balancer suffix as target group suffix, an empty group name or prefix, thresholds of 0 or 2.5, a CPU threshold of 0 or 101, a period of 90 seconds, a CPU period of 60 seconds and 0 evaluation periods are rejected.
+
+`tests/evaluation_window.tftest.hcl` checks the evaluation window limit: windows of exactly one day (periods under one hour) and exactly seven days (a period of one hour) pass; one more period, for the CPU alarm, the unhealthy-hosts alarm or the two 5XX alarms, fails the plan.
