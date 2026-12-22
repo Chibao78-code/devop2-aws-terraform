@@ -83,6 +83,7 @@ prod:
 Open a second pull request that changes the indentation of one line in a `.tf` file. Close it without merging after the screenshot.
 
 - [ ] `checks` fails at `terraform fmt -check -recursive`
+- [ ] The ruleset of `main` lists `checks` as the only required check; `plan` is not required
 - [ ] Screenshot of the merge box: merging is blocked because the required check `checks` failed
 - [ ] The pull request is closed without merging
 

@@ -13,7 +13,7 @@ As a DevOps engineer, I want CloudWatch alarms on the load balancer, the target 
 
 ## Scope
 
-Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply: the topic is encrypted with a customer managed KMS key in bootstrap.
+The owner chose to encrypt the topic with a customer managed KMS key in bootstrap (1 USD per month), instead of leaving it unencrypted with a Checkov skip.
 
 - `bootstrap/`:
   - `aws_kms_key.alerts`: key rotation on, deletion window 7 days, and a key policy written with `jsonencode()`. Argument names to verify with `terraform providers schema -json` (expected: `enable_key_rotation`, `deletion_window_in_days`, `policy`). The key policy has:
@@ -23,8 +23,8 @@ Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply:
   - `aws_sns_topic.alerts`: name `devop2-alerts`, encrypted with the key (argument name to verify; expected `kms_master_key_id`). Whether the topic also needs a topic policy that allows `cloudwatch.amazonaws.com` to publish: to verify in the CloudWatch documentation on alarm actions. If it does, the policy is written with `jsonencode()`.
   - `aws_sns_topic_subscription.alert_email`: protocol `email`, endpoint `var.alert_email`.
   - New variable `alert_email` (string), set only through `TF_VAR_alert_email`, like `budget_email`. It is never written to `terraform.tfvars` or to the evidence (`docs/conventions.md`, "Terraform rules").
-  - New variable `activate_cost_allocation_tags` (bool, default `false`). When `true`, one `aws_ce_cost_allocation_tag` per tag key `Project` and `Environment`, with status `Active` (argument names to verify; expected `tag_key` and `status`). The resource uses `for_each` over the two keys when the switch is on and an empty set when it is off. AWS lists a user-defined tag for activation only after it has seen resources with that tag, about 24 hours after the first apply that uses it (D-09; [AWS docs](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/activating-tags.html), wait time to verify). Whether the resource needs a provider in `us-east-1`: to verify in the provider documentation of `aws_ce_cost_allocation_tag`, v6.75.0.
-  - Output `alerts_topic_name`. The environments find the topic by this name (D-02), so they need no ARN.
+  - New variable `activate_cost_allocation_tags` (bool, default `false`). When `true`, one `aws_ce_cost_allocation_tag` per tag key `Project` and `Environment`, with status `Active` (argument names to verify; expected `tag_key` and `status`). The resource uses `for_each` over the two keys when the switch is on and an empty set when it is off. AWS lists a user-defined tag for activation only after it has seen resources with that tag, about 24 hours after the first apply that uses it ([AWS docs](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/activating-tags.html); wait time to verify). Whether the resource needs a provider in `us-east-1`: to verify in the provider documentation of `aws_ce_cost_allocation_tag`, v6.75.0.
+  - Output `alerts_topic_name`. The environments find the topic by this name, because its ARN contains the account ID and must not be written in `terraform.tfvars`.
 - Module `modules/monitoring`:
   - Inputs: `name_prefix`; `alarm_topic_arn`; `alb_arn_suffix` and `target_group_arn_suffix` (outputs of Task 06); `asg_name` (output of Task 09); thresholds and periods with their unit in the name. Assumptions for the defaults: unhealthy hosts at least 1 for 2 periods of 60 seconds; at least 5 target 5XX responses in one period of 60 seconds; at least 5 load balancer 5XX responses in one period of 60 seconds; average CPU at least 80 percent for 2 periods of 300 seconds, because basic monitoring sends EC2 metrics every 5 minutes (Task 09 turns detailed monitoring off).
   - Four `aws_cloudwatch_metric_alarm` resources, named `<name_prefix>-<alarm>`:
@@ -38,10 +38,10 @@ Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply:
   - Outputs: `alarm_names` (map from the four keys above to the alarm names).
   - Module README: purpose, inputs, outputs, example, and what each alarm means for the engineer on call.
 - Roots `envs/dev` and `envs/prod` (same files, Task 11):
-  - `data "aws_sns_topic" "alerts"` with the name `devop2-alerts` (decision D-02). The ARN contains the account ID, so it is found by name and not written in `terraform.tfvars`.
+  - `data "aws_sns_topic" "alerts"` with the name `devop2-alerts`. The ARN contains the account ID, so it is found by name and not written in `terraform.tfvars`.
   - `module "monitoring"` with `local.name_prefix`, the topic ARN, the two ARN suffixes from `module.alb` and the group name from `module.compute`.
   - Tests replace the topic with `override_data`.
-- ADR: a new ADR in `docs/adr/` for the encryption of the alert topic (assumption: number 0008). Decision: a customer managed key with rotation. Alternatives considered: the AWS managed key `aws/sns` (does not work with CloudWatch alarms); no encryption with a Checkov skip (PO decision 9 chose the key). Consequence: 1 USD per month while the key exists, and a 7-day waiting period if it is ever deleted.
+- ADR 0008, encryption of the alert topic. Decision: a customer managed key with rotation. Alternatives considered: the AWS managed key `aws/sns` (does not work with CloudWatch alarms); no encryption with a Checkov skip (rejected: the owner chose the key). Consequence: 1 USD per month while the key exists, and a 7-day waiting period if it is ever deleted.
 - Checkov: the topic is encrypted, so the SNS encryption check passes; key rotation passes. Handle every failed check as in Task 06. If a check reports the `"Resource": "*"` that every key policy uses, check the definition of the check first; a skip needs an inline reason and a row in ADR 0007.
 - Learning note: metrics, alarms, periods and evaluation periods; the states OK, ALARM and INSUFFICIENT_DATA; `treat_missing_data`; why CloudWatch needs a customer managed key for an encrypted topic; key policy versus IAM policy; why an email subscription must be confirmed by hand; cost allocation tags and the 24-hour wait.
 
@@ -69,7 +69,7 @@ Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply:
 - [ ] Stopping the app on one instance sends an alarm email, then an OK email: the engineer runs `sudo systemctl stop app` through Session Manager, receives the ALARM email of the unhealthy hosts alarm, and receives the OK email after the target is healthy again or the group has replaced the instance. The evidence records both times.
 - [ ] Cost allocation tags `Project` and `Environment` are activated: after `bootstrap/` is applied with `activate_cost_allocation_tags = true`, the Billing console lists both as Active.
 - [ ] Cost Explorer shows the cost grouped by the tag `Environment`. Data appears only for usage after the activation (to verify), so this check may come one day later.
-- [ ] The new ADR records the encryption decision and its alternatives.
+- [ ] ADR 0008 records the encryption decision and its alternatives.
 - [ ] Checkov reports no failed check. Every new skip has an inline reason and a row in ADR 0007.
 - [ ] At the end of the session, the engineer runs `terraform destroy` in `envs/dev`; `bootstrap/` stays.
 
@@ -89,7 +89,7 @@ Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply:
 - Task 06: the outputs `alb_arn_suffix` and `target_group_arn_suffix`.
 - Task 09: the output `asg_name`, and Session Manager access to the instances.
 - Task 11: `envs/prod` uses the same root files, so it gets the monitoring module without extra work.
-- The engineer's steps come after the code of all tasks, in task order, on the branch of this task (D-14):
+- The engineer does these steps at the end of the project, in task order, on the branch of this task:
   1. Apply `bootstrap/` with `TF_VAR_budget_email` and `TF_VAR_alert_email` set, and `activate_cost_allocation_tags` left `false`. The dev and prod plans read the topic by name, so they fail until this apply is done.
   2. Click the confirmation link in the email from AWS Notifications. Terraform cannot confirm an email subscription.
   3. Apply `envs/dev` and run the alarm drill.
@@ -102,9 +102,8 @@ Decision D-09 (`docs/plan.md`, section 4) and PO decision 9 (section 5.8) apply:
 
 ## Cost
 
-- KMS customer managed key: 1 USD per month, prorated, with 20,000 free requests per month (https://aws.amazon.com/kms/pricing/, checked 2026-12-21; `docs/plan.md`, section 6). The key lives in `bootstrap/`, so it is billed every month.
+- KMS customer managed key: 1 USD per month, prorated, with 20,000 free requests per month (https://aws.amazon.com/kms/pricing/, checked 2026-12-21). The key lives in `bootstrap/`, so it is billed every month.
 - CloudWatch alarm, standard resolution: 0.10 USD per alarm-month (`docs/cost-estimate.md`, section 1, checked 2026-12-17). 4 alarms per environment: 0.40 USD per month while the environment exists. Whether alarms are prorated by the hour: to verify on https://aws.amazon.com/cloudwatch/pricing/.
 - SNS email notifications: free tier and price to verify on https://aws.amazon.com/sns/pricing/.
 - Cost allocation tags: charge to verify in the Billing documentation (expected: none).
 - `envs/dev` while it runs: about 0.128 USD per hour with 2 instances (Task 09). Destroy `envs/dev` at the end of the session.
-

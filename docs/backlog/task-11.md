@@ -15,7 +15,7 @@ As a DevOps engineer, I want `envs/prod` to be built from the same modules and t
 
 - Root `envs/prod`:
   - A copy of every top-level `.tf` file of `envs/dev`, byte for byte, except `terraform.tf`. At the time of this task these are at least `main.tf`, `variables.tf`, `outputs.tf`, `providers.tf` and `terraform.tf`, plus any file that Tasks 06-10 added (the list comes from `envs/dev` on this branch, not from this backlog).
-  - `terraform.tf`: the same as dev, except the backend key `prod/terraform.tfstate` (`docs/plan.md`, section 3.3). The backend stays a partial configuration without `bucket` (decision D-01); the bucket comes from `envs/prod/backend.hcl`, which Git ignores.
+  - `terraform.tf`: the same as dev, except the backend key `prod/terraform.tfstate` (dev uses `dev/terraform.tfstate`). The backend stays a partial configuration without `bucket`: the bucket name comes from `envs/prod/backend.hcl`, which Git ignores (`docs/runbook.md`, "Backend configuration file").
   - The root files must not contain the word `dev` as a value. Every name comes from `var.environment` and `local.name_prefix`, and every path from `path.module` (for example the `build/` folder of the release module, Task 07). If a dev file has a hard-coded `dev`, fix it in dev first, then copy.
   - `terraform.tfvars` with the prod values from `docs/conventions.md`, "Environments and IP plan":
     - `environment = "prod"`, `region = "ap-southeast-1"`, the same `owner`, `repository_url` and `azs` as dev.
@@ -28,15 +28,15 @@ As a DevOps engineer, I want `envs/prod` to be built from the same modules and t
     - `module.network.vpc_cidr` is `10.20.0.0/16`; `public_subnet_cidr_blocks` and `private_subnet_cidr_blocks` are the prod blocks.
     - `module.network.nat_gateway_ids` has 2 entries.
     - `module.alb.deletion_protection` is `true` (output added in Task 06).
-    - The instance type is `t3.small`, the group sizes are 2 and 6, and the scaling target is 500. Assumption: these are read from module outputs of `modules/compute`. If the module has no such outputs yet, add outputs read from the resources (`instance_type` from the launch template, `min_size` and `max_size` from the group, the target value from the scaling policy), as Task 06 did for `deletion_protection`. The same outputs then let the dev test check 60, 2 and 4.
+    - `module.compute.instance_type` is `t3.small`, `module.compute.min_size` and `module.compute.max_size` are 2 and 6, and `module.compute.requests_per_target` is 500. `modules/compute` has these four outputs, read from the resources (the launch template, the group and the scaling policy), as Task 06 did for `deletion_protection`. If an output is missing on this branch, the dev adds it in this task. The same outputs let the dev test check `t3.micro`, 2, 4 and 60.
     - The group is named `devop2-prod-app`, and `artifact_key` starts with `app/prod/app-`.
   - `scripts/check.ps1` already finds every folder under `envs/` and runs `init`, `validate` and `test` in it (`scripts/check.ps1`, function `Get-TerraformDirectory`), so `envs/prod` needs no change for those steps.
-- `scripts/check.ps1`, new step "compare envs (dev, prod)". The tech lead writes this step (decision D-13); the dev does not edit `check.ps1`:
+- `scripts/check.ps1`, new step "compare envs (dev, prod)". The tech lead owns `scripts/check.ps1` and writes this step; the dev does not edit it:
   - Runs when both `envs/dev` and `envs/prod` exist.
   - Fails when the two folders do not have the same set of top-level `.tf` file names.
   - Fails when any of those files differs, except `terraform.tf`, which may differ only in the line with the backend `key`.
   - `terraform.tfvars`, `.terraform.lock.hcl`, `backend.hcl` and `tests/` are not compared.
-  - The step prints the names of the files that differ, uses only ASCII, and runs on Windows PowerShell 5.1 and `pwsh` 7 (`docs/plan.md`, section 2).
+  - The step prints the names of the files that differ, uses only ASCII, and runs on Windows PowerShell 5.1 and `pwsh` 7 (Windows PowerShell 5.1 reads a file without a byte order mark in the ANSI code page).
 - `docs/runbook.md`, section "Tear down prod (Task 11)":
   1. Sign in, `Set-Location` to `envs/prod`, `terraform init -backend-config=backend.hcl`.
   2. Turn off deletion protection without editing a file: `terraform plan -var="alb_deletion_protection=false" -out=tfplan`. The plan must show exactly one change, in place, on the load balancer (`Plan: 0 to add, 1 to change, 0 to destroy`). Then run the saved plan.
@@ -61,10 +61,10 @@ As a DevOps engineer, I want `envs/prod` to be built from the same modules and t
 - [ ] The compare step fails when a root file differs. The tech lead shows it once by changing a comment in `envs/prod/main.tf`, running `scripts/check.ps1` (expected: FAIL with the file name), and reverting the change.
 - [ ] `terraform test` in `envs/prod` (mock provider): `module.network.vpc_cidr` is `10.20.0.0/16`, and the public and private subnet blocks are the prod blocks.
 - [ ] `terraform test` in `envs/prod`: `module.network.nat_gateway_ids` has 2 entries.
-- [ ] `terraform test` in `envs/prod`: the instance type is `t3.small`, the group minimum and maximum are 2 and 6, and the scaling target is 500.
+- [ ] `terraform test` in `envs/prod`: the outputs `instance_type`, `min_size`, `max_size` and `requests_per_target` of `module.compute` are `t3.small`, 2, 6 and 500.
 - [ ] `terraform test` in `envs/prod`: `module.alb.deletion_protection` is `true`.
 - [ ] `terraform test` in `envs/prod`: the group is named `devop2-prod-app`, and `artifact_key` starts with `app/prod/app-`.
-- [ ] `terraform test` in `envs/dev` still passes with the same root files.
+- [ ] `terraform test` in `envs/dev` still passes with the same root files, and checks `t3.micro`, 2, 4 and 60 through the same compute outputs.
 - [ ] `envs/prod/.terraform.lock.hcl` has hashes for `windows_amd64` and `linux_amd64`, and the same provider versions as `envs/dev/.terraform.lock.hcl`.
 - [ ] By reading the root files: no value contains `dev`; names come from `var.environment` and paths from `path.module`.
 - [ ] `docs/runbook.md` has the section "Tear down prod (Task 11)" with the steps above.
@@ -88,8 +88,8 @@ As a DevOps engineer, I want `envs/prod` to be built from the same modules and t
 
 - Tasks 03-10: every module and the full `envs/dev` root, including the outputs `vpc_cidr`, `nat_gateway_ids` and `deletion_protection`.
 - Task 07: the SSM parameter `/devop2/artifacts-bucket-name` in bootstrap. The prod plan reads it, so the prod plan fails until bootstrap has the Task 07 code applied.
-- The tech lead adds the compare step to `scripts/check.ps1` on this branch (D-13).
-- The engineer's steps (prod plan, short apply, console checks, teardown, pull request) come after the code of all tasks, in task order, on the branch of this task (D-14). `envs/prod/backend.hcl` holds the state bucket name, like `envs/dev/backend.hcl` (`docs/runbook.md`, "Backend configuration file").
+- The tech lead adds the compare step to `scripts/check.ps1` on this branch.
+- The engineer does every AWS and GitHub step (prod plan, short apply, console checks, teardown, pull request) at the end of the project, in task order, on the branch of this task, so the numbers in the learning note match the code of this branch. `envs/prod/backend.hcl` holds the state bucket name, like `envs/dev/backend.hcl` (`docs/runbook.md`, "Backend configuration file").
 - The vCPU quota `L-1216C47A` allows 2 t3.small instances, and up to 12 during an instance refresh with a maximum of 6 (t3.small vCPU count to verify).
 - The AWS CLI is signed in, and `AWS_PROFILE` is set in the terminal.
 
@@ -100,6 +100,5 @@ As a DevOps engineer, I want `envs/prod` to be built from the same modules and t
 ## Cost
 
 - Prices from `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, checked 2026-12-17): NAT gateway 0.059 USD per hour; public IPv4 address 0.005 USD per hour; load balancer 0.0252 USD per hour; t3.small 0.0264 USD per hour; EBS gp3 0.096 USD per GB-month.
-- prod while it runs: 2 x 0.059 + 2 x 0.005 (NAT gateways and their addresses) + 0.0252 + 2 x 0.005 (load balancer and two addresses) + 2 x 0.0264 (instances) + about 0.002 (2 x 8 GB of gp3) = about 0.218 USD per hour, plus LCU and NAT data charges (`docs/plan.md`, section 6). This is almost twice dev (about 0.128 USD per hour, Task 09).
+- prod while it runs: 2 x 0.059 + 2 x 0.005 (NAT gateways and their addresses) + 0.0252 + 2 x 0.005 (load balancer and two addresses) + 2 x 0.0264 (instances) + about 0.002 (2 x 8 GB of gp3, root volume size assumed) = about 0.218 USD per hour, plus LCU and NAT data charges, which this estimate leaves out. This is almost twice dev (about 0.128 USD per hour, Task 09).
 - A prod session of 1 hour costs about 0.22 USD. Tear prod down with the runbook as soon as the evidence is saved.
-

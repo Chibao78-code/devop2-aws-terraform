@@ -15,7 +15,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 The schedule works only after the branch is merged into `main`.
 
-- [ ] **Actions**, **Drift detection** (or the workflow name in `drift.yml`) is listed, with the schedule and **Run workflow**
+- [ ] **Actions**, **Drift detection** (or the workflow name in `drift.yml`) is listed, with the daily schedule at 01:00 UTC and **Run workflow**
 - [ ] A first manual run on `main` with dev and prod torn down: both jobs end with success and the summary "skipped: state is empty"
 
 URL of the run:
@@ -76,7 +76,8 @@ Follow `docs/runbook.md`, "Handling drift (Task 15)". Revert the tag by deployin
 ```
 
 - [ ] A manual drift run on `main` reports "No drift" for dev
-- [ ] The issue is closed with a comment that links the run
+- [ ] The issue is still open after that run (the workflow never closes issues)
+- [ ] You close the issue by hand, with a comment that links the run
 
 ## Destroy at the end of the session
 

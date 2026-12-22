@@ -13,11 +13,17 @@ As a DevOps engineer, I want every pull request to run the quality checks and sh
 
 ## Scope
 
-Decision D-10 (`docs/plan.md`, section 4) and the OIDC table in section 3.5 apply.
+OIDC subjects that the project uses, with `<prefix>` = the subject prefix below ([GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)):
+
+| Workflow event | Subject (`sub`) | Role |
+|---|---|---|
+| Pull request into `main` | `<prefix>:pull_request` | `devop2-ci-plan` (this task) |
+| Job on `main` without a GitHub environment (prod plan, drift) | `<prefix>:ref:refs/heads/main` | `devop2-ci-plan` (Tasks 14 and 15) |
+| Job in the GitHub environment `dev` or `prod` | `<prefix>:environment:<env>` | `devop2-ci-apply-<env>` (Task 14) |
 
 - `bootstrap/`:
   - `aws_iam_openid_connect_provider.github`: URL `https://token.actions.githubusercontent.com`, client ID (audience) `sts.amazonaws.com` ([GitHub docs](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services)). Whether `thumbprint_list` is required or optional in provider v6.75.0: to verify with `terraform providers schema -json`.
-  - New variable for the subject prefix of this repository (assumption: `github_oidc_subject_prefix`, string), set in `bootstrap/terraform.tfvars` to `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476`. The repository was created after 2026-07-15, so GitHub uses the immutable subject format with the owner ID and the repository ID (`docs/plan.md`, section 3.5; [GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)). The IDs are public and contain no account ID. Validation: the value starts with `repo:` and contains no `*`.
+  - New variable for the subject prefix of this repository (assumption: `github_oidc_subject_prefix`, string), set in `bootstrap/terraform.tfvars` to `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476`. The repository was created after 2026-07-15, so GitHub uses the immutable subject format with the owner ID and the repository ID ([GitHub OIDC reference](https://docs.github.com/en/actions/reference/security/oidc)); the two IDs were read from the GitHub API on 2026-12-21. The IDs are public and contain no account ID. Validation: the value starts with `repo:` and contains no `*`.
   - `aws_iam_role.ci_plan`, named `devop2-ci-plan`:
     - Trust policy written with `jsonencode()`: one statement, effect Allow, action `sts:AssumeRoleWithWebIdentity`, the federated principal of the OIDC provider, and a `StringEquals` condition on `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and `token.actions.githubusercontent.com:sub` = exactly `<prefix>:pull_request` and `<prefix>:ref:refs/heads/main`. No `StringLike`, no wildcard. The second subject is used by `plan-prod` in Task 14 and by the drift workflow in Task 15, which run on `main` without a GitHub environment.
     - The AWS managed policy `arn:aws:iam::aws:policy/ReadOnlyAccess` (ARN to verify in the AWS managed policy reference).
@@ -27,17 +33,18 @@ Decision D-10 (`docs/plan.md`, section 4) and the OIDC table in section 3.5 appl
 - `.github/workflows/ci.yml`, new job `plan`:
   - `needs: checks`, `runs-on` the same runner as `checks`, a timeout.
   - Job-level `permissions`: `id-token: write` and `contents: read`. The workflow-level `permissions: contents: read` stays.
-  - Runs only when the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` are set (D-10), so pull requests stay green before the PO has set them. Also skipped for pull requests from forks and from Dependabot, which may not get an OIDC token or the repository variables (to verify in the GitHub documentation on Dependabot and on fork pull requests). Whether the `vars` context is available in a job-level `if`: to verify in the GitHub documentation on context availability.
+  - Runs only when the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` are set, so pull requests stay green before the owner has set them.
+  - Skipped for pull requests from forks and for pull requests opened by Dependabot, which may not get an OIDC token or the repository variables. The exact `if` expression (for example a comparison of the head repository with `github.repository`, and of `github.actor` with `dependabot[bot]`) and whether the `vars` context is available in a job-level `if`: to verify in the GitHub documentation on context availability.
   - `strategy.matrix` with `environment: [dev, prod]` and `fail-fast: false`.
   - Steps:
     1. `actions/checkout` and `hashicorp/setup-terraform` with the same SHAs, version 1.17.3 and `terraform_wrapper: false` as `checks`.
-    2. `aws-actions/configure-aws-credentials`, pinned to a full commit SHA with the version in a comment. The SHA and the version are looked up on GitHub at implementation time, never invented (`docs/plan.md`, section 0, rule 16). `role-to-assume` from `vars.AWS_PLAN_ROLE_ARN`, region `ap-southeast-1`, and the option that masks the account ID in logs (input name to verify in the action README for the pinned version).
+    2. `aws-actions/configure-aws-credentials`, pinned to a full commit SHA with the version in a comment. The SHA and the version are looked up on GitHub at implementation time, never invented. `role-to-assume` from `vars.AWS_PLAN_ROLE_ARN`, region `ap-southeast-1`, and the option that masks the account ID in logs (input name to verify in the action README for the pinned version).
     3. `terraform init -input=false -backend-config="bucket=..."` in `envs/<environment>`, with the bucket from `vars.TF_STATE_BUCKET` passed through an `env:` entry, not written into the script with `${{ }}` (script injection; [GitHub security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)).
     4. `terraform plan -input=false -no-color -out=tfplan`, then `terraform show -no-color tfplan`.
     5. Write the plan to the job summary (`$GITHUB_STEP_SUMMARY`) inside a collapsible block, after replacing the 12-digit account ID with a mask. The account ID comes from `aws sts get-caller-identity` in the job and is also registered with `::add-mask::`, which masks logs. Whether `::add-mask::` also masks the job summary: to verify; the replacement in the text does not depend on it. The job summary has a size limit (1 MiB per step; to verify); a longer plan is cut with a note.
   - The plan file is not uploaded as an artifact in this task.
   - No new trigger: the workflow still runs on `pull_request` into `main`.
-- Ruleset of `main` (PO): the required check stays `checks`. `plan` is not required, because it is skipped until the variables exist (assumption; whether a skipped job satisfies a required check: to verify in the GitHub ruleset documentation).
+- Ruleset of `main` (owner): the required check stays `checks`. `plan` is not a required check, because it is skipped until the variables exist and for pull requests from forks and Dependabot.
 - ADR 0005, OIDC for CI: decision, the exact `sub` values, the read-only plan role and the lock permissions. Alternatives considered: an IAM user with access keys in GitHub secrets; a self-hosted runner with an instance role; HCP Terraform. Consequence: the plan role can read every object in the account, including state, so the state must not hold secrets that the plan role should not see.
 - `docs/runbook.md`, section "Backend configuration file": the CI line already exists; add how to set the repository variables (no new section needed; assumption).
 - Learning note: what an OIDC token is; `aud` and `sub`; why an exact `sub` and no wildcard; the immutable subject format; `id-token: write`; how the plan reaches the job summary; why the account ID is masked.
@@ -59,10 +66,10 @@ Decision D-10 (`docs/plan.md`, section 4) and the OIDC table in section 3.5 appl
 - [ ] `terraform test` in `bootstrap/`: the only managed policy attached is `ReadOnlyAccess`, and the inline policy allows only `s3:PutObject` and `s3:DeleteObject` on the two `.tflock` objects of dev and prod.
 - [ ] GitHub OIDC provider and a read-only plan role whose trust policy lists exact sub claims, without wildcards: the engineer applies `bootstrap/`, and the IAM console shows the provider and the trust policy of `devop2-ci-plan` with the two exact subjects.
 - [ ] By reading `.github/workflows/ci.yml`: `plan` needs `checks`; only `plan` has `id-token: write`; the job runs only when `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` are set and the pull request comes from this repository and not from Dependabot; every new action is pinned to a full commit SHA with the version in a comment; no `${{ }}` expression with a variable is written into a `run` script.
-- [ ] Before the PO sets the variables, a pull request shows `checks` green and `plan` skipped.
+- [ ] Before the owner sets the variables, a pull request shows `checks` green and `plan` skipped.
 - [ ] The plan job runs for dev and prod and writes the plan to the job summary with the account ID masked: after the variables are set, a pull request shows two `plan` runs, each with a plan in the summary, and a search of the summary and the log for the 12-digit account ID finds nothing.
-- [ ] Tokens that must be refused are refused (`docs/plan.md`, section 7, "Trust policy OIDC sai"). Assumption: the `terraform test` runs above are the proof, because a live negative run would need a new trigger such as `workflow_dispatch` on another branch, which this task does not add. The evidence copies the trust policy from the IAM console, so a reviewer can see that a token from another repository, another branch or an environment matches no listed `sub`.
-- [ ] A pull request with a `terraform fmt` error cannot be merged: the PO opens a pull request with a badly formatted `.tf` file; `checks` fails and the merge button is blocked by the ruleset.
+- [ ] Tokens that must be refused are refused. Assumption: the `terraform test` runs above are the proof, because a live negative run would need a new trigger such as `workflow_dispatch` on another branch, which this task does not add. The evidence copies the trust policy from the IAM console, so a reviewer can see that a token from another repository, another branch or an environment matches no listed `sub`.
+- [ ] A pull request with a `terraform fmt` error cannot be merged: the owner opens a pull request with a badly formatted `.tf` file; `checks` fails and the merge button is blocked by the ruleset.
 - [ ] ADR 0005 records the OIDC decision, the exact subjects and the alternatives.
 - [ ] Checkov reports no failed check. Every new skip has an inline reason and a row in ADR 0007.
 
@@ -82,13 +89,13 @@ Decision D-10 (`docs/plan.md`, section 4) and the OIDC table in section 3.5 appl
 - Task 02: the state bucket and `docs/runbook.md`, "Backend configuration file", which already gives the CI form of `terraform init`.
 - Task 11: `envs/prod`, so the matrix has two roots.
 - Task 12: the SNS topic in bootstrap; the plans read it by name.
-- PO decision 10 (`docs/plan.md`, section 5.8) approves `id-token: write` for CI.
-- The engineer's steps come after the code of all tasks, in task order, on the branch of this task (D-14):
+- The owner approved `id-token: write` for CI.
+- The engineer does these steps at the end of the project, in task order, on the branch of this task:
   1. Apply `bootstrap/` (with `TF_VAR_budget_email` and `TF_VAR_alert_email` set).
   2. In the repository settings, **Secrets and variables**, **Actions**, **Variables**: create `TF_STATE_BUCKET` (the state bucket name) and `AWS_PLAN_ROLE_ARN` (from `terraform output -raw ci_plan_role_arn`).
   3. Push the branch, open the pull request, and check the two plan runs.
   4. The ruleset of `main` requires `checks` (created after the first run of `checks`, Task 02); open the `terraform fmt` demo pull request, then close it without merging.
-- The OIDC subject format depends on the repository and owner IDs in `docs/plan.md`, section 3.5. If the repository is renamed, transferred or recreated, the IDs change and the variable must be updated.
+- The subject prefix holds the owner ID and the repository ID. If the repository is renamed, transferred or recreated, the IDs change and the variable must be updated.
 
 ## Estimate
 
@@ -100,4 +107,3 @@ Decision D-10 (`docs/plan.md`, section 4) and the OIDC table in section 3.5 appl
 - GitHub-hosted runners are free for public repositories on standard runners (to verify on the GitHub Actions billing page).
 - A plan reads the state from S3: a few requests per run, a fraction of a cent (S3 request prices to verify on https://aws.amazon.com/s3/pricing/).
 - A plan creates no resource. The plan role cannot create resources, so CI on pull requests adds no hourly cost.
-

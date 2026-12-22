@@ -45,8 +45,8 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## GitHub settings
 
-- [ ] **Settings**, **Environments**, `dev`: exists, deployment branches limited to `main` (if the learning note asks for it)
-- [ ] **Settings**, **Environments**, `prod`: Required reviewers with the PO, "Prevent self-review" off, deployment branches limited to `main`
+- [ ] **Settings**, **Environments**, `dev`: exists, no required reviewer
+- [ ] **Settings**, **Environments**, `prod`: Required reviewers with the owner, "Prevent self-review" off, deployment branches limited to `main`
 - [ ] **Secrets and variables**, **Actions**, **Variables**: `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_DEV_ROLE_ARN`, `AWS_APPLY_PROD_ROLE_ARN`, `DEV_AUTO_APPLY` (screenshot with the ARN values cut out)
 - [ ] **Secrets**: `PLAN_ENCRYPTION_KEY` exists (GitHub never shows the value)
 
@@ -63,15 +63,18 @@ URL of the `cd.yml` run:
 
 ## Encrypted prod plan
 
-Download the artifact of `plan-prod` from the run page.
+Download the artifact of `plan-prod` from the run page. GitHub delivers it as a zip; expand it and look at the file inside. The workflow encrypts with `openssl enc -aes-256-cbc -pbkdf2 -salt`, which starts the file with the 8 bytes `Salted__`.
 
 ```text
-> (paste the file name and the size of the downloaded artifact)
-> gpg --list-packets <file>
-(paste the first lines; expected: a symmetrically encrypted packet. Use the command from docs/learning/task-14.md if the dev chose another tool.)
+> Expand-Archive -Path <downloaded zip> -DestinationPath .\plan-artifact
+> Get-ChildItem .\plan-artifact | Select-Object Name, Length
+(paste the output)
+> [System.Text.Encoding]::ASCII.GetString((Get-Content -Path <encrypted file> -Encoding Byte -TotalCount 8))
+(paste the output; expected: Salted__)
 ```
 
-- [ ] The artifact is not a readable archive or plan
+- [ ] The file starts with `Salted__` and is not a readable archive or plan
+- [ ] Delete the `plan-artifact` folder and the downloaded zip after the check
 - [ ] The artifact shows a retention of 1 day on the run page
 
 ## Approval of apply-prod
@@ -85,7 +88,9 @@ Download the artifact of `plan-prod` from the run page.
 Set `DEV_AUTO_APPLY` to `false` (or delete it), then merge a small documentation change.
 
 - [ ] `apply-dev` is skipped
-- [ ] `apply-prod` is skipped, or waits and is rejected (record which): ___
+- [ ] Record which case happened: ___
+  - prod is deployed and the change does not touch it: `plan-prod` reports no changes, and `apply-prod` is skipped without asking for a review
+  - prod is torn down: `plan-prod` reports a full create, `apply-prod` waits for review, and the owner rejects it
 
 ## Teardown at the end of the session
 

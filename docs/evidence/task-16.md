@@ -38,7 +38,7 @@ Run by the tech lead. Add a link to a missing file in one doc, run the script, t
 
 ## Evidence files
 
-Tick each file when the PO has filled it (not only the template).
+Tick each file when the owner has filled it (not only the template).
 
 | Task | File | Filled |
 |---|---|---|
@@ -68,6 +68,21 @@ Cost Explorer, **Group by** tag `Environment`, monthly, for every month of the p
 
 - [ ] Screenshot of the Cost Explorer report
 - [ ] The numbers are copied into `docs/cost-estimate.md`, sections 4 and 7
+
+## Owner's checklist: main steps in order
+
+The tech lead keeps the owner's full checklist outside the repository. This table summarises its main steps, in order, so a reader can see how the evidence files were produced. Tick a row when it is done.
+
+| # | Step | Evidence | Done |
+|---|---|---|---|
+| 1 | Sign in to AWS (`aws login --profile devop2`, then `aws sts get-caller-identity` shows `user/devop2-admin`) and to GitHub (`gh auth login`) | `docs/evidence/task-01.md` | [ ] |
+| 2 | Check the account read-only for resources left from earlier applies (state bucket, budget, VPC with `Project = devop2`) before the first apply | this file, "Final cleanup" queries | [ ] |
+| 3 | Apply `bootstrap/` with local state, move the state to the bucket, demo the state lock | `docs/evidence/task-02.md` | [ ] |
+| 4 | Push the team branch and merge it first; turn on secret scanning and push protection; create the issues with `scripts/create-task-issues.ps1`; create the ruleset of `main` after the first `checks` run | `docs/evidence/task-02.md` | [ ] |
+| 5 | Push the task branches in task order; one pull request each with `Closes #<issue>`, merged with "Create a merge commit" | the "Pull request" section of each evidence file | [ ] |
+| 6 | Tasks 03-12: on each task branch, apply dev (and prod in Task 11), run the console checks and drills, fill the evidence, tear down at the end of the session | `docs/evidence/task-03.md` to `task-12.md` | [ ] |
+| 7 | Tasks 13-15: apply `bootstrap/` for the OIDC provider and the CI roles; set the repository variables, the environments `dev` and `prod` and the secret `PLAN_ENCRYPTION_KEY`; run the CI, CD and drift demos | `docs/evidence/task-13.md` to `task-15.md` | [ ] |
+| 8 | Task 16: copy the real cost from Cost Explorer, tear down prod and dev, keep `bootstrap/`, set `DEV_AUTO_APPLY` to `false` | this file | [ ] |
 
 ## Final cleanup
 
@@ -101,6 +116,7 @@ The tagging API can list a deleted resource for a short time (to verify). If a d
 - [ ] VPC console: no NAT gateway in the Available state, no Elastic IP with the tag `Project = devop2`
 - [ ] GitHub: `DEV_AUTO_APPLY` is `false`
 - [ ] The next day, Billing shows no new hourly charges for NAT gateways, load balancers or EC2
+- [ ] KMS console: the key `alias/devop2-alerts` still exists (kept on purpose; `docs/runbook.md` says how to schedule its deletion)
 
 ## Cost note
 
@@ -114,7 +130,7 @@ After the cleanup, only `bootstrap/` remains. Sources: `docs/cost-estimate.md`, 
 | SNS topic and email subscription | to verify |
 | AWS Budgets | to verify |
 
-Expected monthly cost after the cleanup: about 1 USD plus a few cents.
+Expected monthly cost after the cleanup: about 1 USD plus a few cents. The KMS key is most of it; it stays until the owner schedules its deletion with the runbook.
 
 ## Pull request
 

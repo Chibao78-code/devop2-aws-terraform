@@ -107,6 +107,10 @@ About 24 hours after the first apply that used the tags, run in `bootstrap/` (th
 - [ ] Billing console, **Cost allocation tags**: `Project` and `Environment` are Active
 - [ ] Cost Explorer, **Group by** tag `Environment`: screenshot (it may show data only for days after the activation)
 
+## ADR
+
+- [ ] `docs/adr/0008-*.md` exists, with Status Accepted, the customer managed key decision and the alternatives
+
 ## Destroy at the end of the session
 
 Destroy `envs/dev` only; `bootstrap/` stays, with the key and the topic.
