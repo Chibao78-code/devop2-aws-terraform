@@ -59,7 +59,7 @@ Cách agent đo bằng `terraform test -verbose` với mock provider: run có `t
 
 Trong plan, kiểm tra 4 resource của `module.app_iam`:
 
-- `aws_iam_role.this`: `name = "devop2-dev-app"`, `assume_role_policy` có một statement `Effect = "Allow"`, `Action = "sts:AssumeRole"`, `Principal = { Service = "ec2.amazonaws.com" }`; không có dòng `permissions_boundary`.
+- `aws_iam_role.this`: `name = "devop2-dev-app"`, `assume_role_policy` có một statement `Effect = "Allow"`, `Action = "sts:AssumeRole"`, `Principal = { Service = "ec2.amazonaws.com" }`; không có dòng `permissions_boundary`. Điều này chỉ đúng trên branch Task 8. Trên code cuối của `main`, role có boundary `devop2-workload-boundary` (thêm từ Task 14), nên plan có dòng `permissions_boundary` chứa ARN của policy đó; ARN có account ID, che khi dán. Xem `docs/learning/task-14.md` và `docs/evidence/task-08.md`.
 - `aws_iam_role_policy_attachment.ssm`: `policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"`.
 - `aws_iam_role_policy.artifacts`: `name = "read-app-releases"`, một statement `Action = "s3:GetObject"`, `Resource = "arn:aws:s3:::devop2-artifacts-<hex>/app/dev/*"`.
 - `aws_iam_instance_profile.this`: `name = "devop2-dev-app"`, `role = "devop2-dev-app"`.
@@ -78,7 +78,7 @@ IAM console, **Roles**, `devop2-dev-app`:
 
 - **Trust relationships**: một statement, principal `ec2.amazonaws.com`, action `sts:AssumeRole`.
 - **Permissions**: `AmazonSSMManagedInstanceCore` (AWS managed) và inline policy `read-app-releases`, không có gì khác.
-- **Permissions boundary**: không đặt.
+- **Permissions boundary**: không đặt (trên branch Task 8). Trên code cuối của `main`, console hiện boundary `devop2-workload-boundary`, thêm từ Task 14 (xem `docs/learning/task-14.md` và `docs/evidence/task-08.md`).
 - Tab **Tags**: có `Project = devop2`, `Environment = dev`, `ManagedBy = terraform`, `Name = devop2-dev-app`.
 - Phần Summary có **Instance profile ARN** (che account ID nếu chụp màn hình).
 
