@@ -292,7 +292,8 @@ test('plan-prod plans with the read-only role, after deploy-dev succeeded or was
     'no GitHub environment, so the subject is <prefix>:ref:refs/heads/main');
   assert.ok(job.includes('    needs: deploy-dev'));
   assert.equal(condition(job),
-    '!failure() && !cancelled() && ' +
+    '!cancelled() && ' +
+    "(needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped') && " +
     "github.ref == 'refs/heads/main' && " +
     "vars.TF_STATE_BUCKET != '' && " +
     "vars.AWS_PLAN_ROLE_ARN != '' && " +
@@ -374,6 +375,8 @@ test('deploy-prod waits in the prod environment and runs the approved plan, with
   assert.ok(job.includes('    needs: plan-prod'));
   assert.ok(job.includes('    environment: prod'));
   assert.equal(condition(job),
+    '!cancelled() && ' +
+    "needs.plan-prod.result == 'success' && " +
     "needs.plan-prod.outputs.has_changes == 'true' && " +
     "github.ref == 'refs/heads/main' && " +
     "vars.TF_STATE_BUCKET != '' && " +
@@ -394,6 +397,303 @@ test('deploy-prod waits in the prod environment and runs the approved plan, with
   assert.equal(job.some((line) => /terraform plan|-auto-approve|upload-artifact/.test(line)), false,
     'no new plan and no upload in deploy-prod');
   assert.ok(job.join('\n').includes('stale'), 'a comment explains that Terraform refuses a stale plan');
+});
+
+// --- The job conditions, case by case ---------------------------------------
+// GitHub adds success() to a jobs.<job_id>.if that holds no status check
+// function (success(), always(), cancelled(), failure()), and success() is
+// false when an ancestor job failed or was skipped: "If a run contains a
+// series of jobs that need each other, a failure or skip applies to all jobs
+// in the dependency chain from the point of failure or skip onwards" (GitHub
+// docs, Workflow syntax, jobs.<job_id>.needs, and Expressions, Status check
+// functions, read 2026-12-22). failure() is true when an ancestor job failed.
+// The evaluator below reads the operators that cd.yml uses: !, ==, !=, &&,
+// ||, parentheses, string literals, context paths and the four status check
+// functions. GitHub ignores case when it compares strings.
+
+const statusFunctions = ['success', 'always', 'cancelled', 'failure'];
+
+function tokenize(expression) {
+  const tokens = [];
+  const pattern = /\s*(?:(&&|\|\||==|!=|!|\(|\))|'([^']*)'|([A-Za-z_][A-Za-z0-9_.-]*)(\(\))?)/y;
+  let index = 0;
+  while (expression.slice(index).trim() !== '') {
+    pattern.lastIndex = index;
+    const match = pattern.exec(expression);
+    assert.ok(match, `cannot read the expression at: ${expression.slice(index)}`);
+    index = pattern.lastIndex;
+    if (match[1]) {
+      tokens.push({ type: 'op', value: match[1] });
+    } else if (match[2] !== undefined) {
+      tokens.push({ type: 'string', value: match[2] });
+    } else if (match[4]) {
+      tokens.push({ type: 'call', value: match[3] });
+    } else {
+      tokens.push({ type: 'path', value: match[3] });
+    }
+  }
+  return tokens;
+}
+
+function truthy(value) {
+  return value !== false && value !== '' && value !== undefined && value !== null;
+}
+
+// Evaluates one if expression. values holds the contexts (github, vars,
+// needs); functions holds the status check functions of the job.
+function evaluate(expression, values, functions) {
+  const tokens = tokenize(expression);
+  let position = 0;
+  const peekOp = (op) => position < tokens.length && tokens[position].type === 'op' && tokens[position].value === op;
+
+  function primary() {
+    const token = tokens[position];
+    position += 1;
+    assert.ok(token, 'unexpected end of the expression');
+    if (token.type === 'op' && token.value === '(') {
+      const value = or();
+      assert.ok(peekOp(')'), 'missing )');
+      position += 1;
+      return value;
+    }
+    if (token.type === 'string') {
+      return token.value;
+    }
+    if (token.type === 'call') {
+      assert.ok(token.value in functions, `unknown function ${token.value}()`);
+      return functions[token.value]();
+    }
+    assert.equal(token.type, 'path', `unexpected token ${token.value}`);
+    const value = token.value.split('.').reduce((object, key) => (object == null ? undefined : object[key]), values);
+    return value === undefined ? '' : value;
+  }
+  function unary() {
+    if (peekOp('!')) {
+      position += 1;
+      return !truthy(unary());
+    }
+    return primary();
+  }
+  function comparison() {
+    const left = unary();
+    for (const op of ['==', '!=']) {
+      if (peekOp(op)) {
+        position += 1;
+        const equal = String(left).toLowerCase() === String(unary()).toLowerCase();
+        return op === '==' ? equal : !equal;
+      }
+    }
+    return left;
+  }
+  function and() {
+    let value = comparison();
+    while (peekOp('&&')) {
+      position += 1;
+      const right = comparison();
+      value = truthy(value) && truthy(right);
+    }
+    return value;
+  }
+  function or() {
+    let value = and();
+    while (peekOp('||')) {
+      position += 1;
+      const right = and();
+      value = truthy(value) || truthy(right);
+    }
+    return value;
+  }
+
+  const result = or();
+  assert.equal(position, tokens.length, `unread tokens in: ${expression}`);
+  return truthy(result);
+}
+
+// The direct needs of each job, read from cd.yml.
+function needsOf(name) {
+  const line = jobLines(name).find((l) => /^ {4}needs:/.test(l));
+  if (!line) {
+    return [];
+  }
+  return line.replace(/^ {4}needs:\s*/, '').replace(/[[\]]/g, '').split(',').map((n) => n.trim()).filter(Boolean);
+}
+
+function ancestorsOf(name) {
+  const result = new Set();
+  const visit = (job) => {
+    for (const need of needsOf(job)) {
+      result.add(need);
+      visit(need);
+    }
+  };
+  visit(name);
+  return [...result];
+}
+
+const fullVars = {
+  DEV_AUTO_APPLY: 'true',
+  TF_STATE_BUCKET: 'devop2-tfstate-a1b2c3',
+  AWS_PLAN_ROLE_ARN: 'plan-role',
+  AWS_APPLY_DEV_ROLE_ARN: 'dev-role',
+  AWS_APPLY_PROD_ROLE_ARN: 'prod-role',
+};
+
+// Runs the three jobs in order with GitHub's rules. A scenario gives the
+// event, the ref, the variables, the outcome of each job that runs (default
+// success; cancelled means the run was cancelled during that job) and
+// whether the prod plan finds changes. The result is the conclusion of each
+// job: success, failure, cancelled or skipped. deploy-prod "success" means it
+// started: it waits for the reviewer.
+function simulate(scenario, overrides = {}) {
+  const results = {};
+  for (const name of jobNames()) {
+    const ancestors = ancestorsOf(name);
+    const expression = overrides[name] || condition(jobLines(name));
+    const functions = {
+      success: () => ancestors.every((a) => results[a].result === 'success'),
+      always: () => true,
+      cancelled: () => ancestors.some((a) => results[a].result === 'cancelled'),
+      failure: () => ancestors.some((a) => results[a].result === 'failure'),
+    };
+    const usesStatus = tokenize(expression).some((t) => t.type === 'call' && statusFunctions.includes(t.value));
+    const full = usesStatus ? expression : `success() && (${expression})`;
+    const values = {
+      github: { ref: scenario.ref || 'refs/heads/main', event_name: scenario.event },
+      vars: { ...fullVars, ...scenario.vars },
+      needs: Object.fromEntries(needsOf(name).map((n) => [n, results[n]])),
+    };
+    if (evaluate(full, values, functions)) {
+      const outputs = name === 'plan-prod' ? { has_changes: scenario.prodChanges ? 'true' : 'false' } : {};
+      results[name] = { result: (scenario.outcomes || {})[name] || 'success', outputs };
+    } else {
+      results[name] = { result: 'skipped', outputs: {} };
+    }
+  }
+  return Object.fromEntries(Object.entries(results).map(([name, r]) => [name, r.result]));
+}
+
+test('the expression evaluator follows the operators and the default success() of GitHub', () => {
+  const values = { vars: { A: 'True', B: '' }, needs: { x: { result: 'skipped' } } };
+  const none = { success: () => false, always: () => true, cancelled: () => false, failure: () => false };
+  assert.equal(evaluate("vars.A == 'true'", values, none), true, 'case is ignored');
+  assert.equal(evaluate("vars.B != ''", values, none), false);
+  assert.equal(evaluate("vars.MISSING == ''", values, none), true, 'an unset variable reads as an empty string');
+  assert.equal(evaluate("!cancelled() && (needs.x.result == 'success' || needs.x.result == 'skipped')", values, none), true);
+  assert.equal(evaluate("vars.A == 'true' || vars.B == 'x' && vars.A == 'nope'", values, none), true,
+    '&& binds tighter than ||');
+  assert.equal(evaluate('!failure() && !cancelled()', values, none), true);
+  assert.throws(() => evaluate("vars.A == 'x' &&", values, none));
+});
+
+test('the simulation reproduces the skip through the chain that GitHub documents', () => {
+  // The deploy-prod condition before the fix had no status check function,
+  // so GitHub added success(), and a skipped deploy-dev skipped deploy-prod
+  // although plan-prod found changes (actions/runner issue 2205 shows the
+  // same three-job chain).
+  const before = "needs.plan-prod.outputs.has_changes == 'true' && " +
+    "github.ref == 'refs/heads/main' && vars.TF_STATE_BUCKET != '' && vars.AWS_APPLY_PROD_ROLE_ARN != ''";
+  const offScenario = { event: 'push', vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: true };
+  assert.equal(simulate(offScenario, { 'deploy-prod': before })['deploy-prod'], 'skipped');
+  assert.equal(simulate({ ...offScenario, vars: {} }, { 'deploy-prod': before })['deploy-prod'], 'success',
+    'with deploy-dev green, the old condition did start deploy-prod');
+});
+
+test('deploy-prod waits for review whenever plan-prod found changes, also while deploy-dev is skipped', () => {
+  const cases = [
+    {
+      name: 'push, prod torn down, DEV_AUTO_APPLY true',
+      scenario: { event: 'push', prodChanges: false },
+      expected: { 'deploy-dev': 'success', 'plan-prod': 'success', 'deploy-prod': 'skipped' },
+    },
+    {
+      name: 'push, prod torn down, DEV_AUTO_APPLY false',
+      scenario: { event: 'push', vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: false },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'success', 'deploy-prod': 'skipped' },
+    },
+    {
+      name: 'push, prod changes, DEV_AUTO_APPLY true',
+      scenario: { event: 'push', prodChanges: true },
+      expected: { 'deploy-dev': 'success', 'plan-prod': 'success', 'deploy-prod': 'success' },
+    },
+    {
+      name: 'push, prod changes, DEV_AUTO_APPLY false',
+      scenario: { event: 'push', vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: true },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'success', 'deploy-prod': 'success' },
+    },
+    {
+      name: 'push, no prod change, DEV_AUTO_APPLY false',
+      scenario: { event: 'push', vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: false },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'success', 'deploy-prod': 'skipped' },
+    },
+    {
+      name: 'manual run that builds prod, DEV_AUTO_APPLY true',
+      scenario: { event: 'workflow_dispatch', prodChanges: true },
+      expected: { 'deploy-dev': 'success', 'plan-prod': 'success', 'deploy-prod': 'success' },
+    },
+    {
+      name: 'manual run that builds prod, DEV_AUTO_APPLY false',
+      scenario: { event: 'workflow_dispatch', vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: true },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'success', 'deploy-prod': 'success' },
+    },
+    {
+      name: 'manual run on another branch',
+      scenario: { event: 'workflow_dispatch', ref: 'refs/heads/task-14-cd', prodChanges: true },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'skipped', 'deploy-prod': 'skipped' },
+    },
+    {
+      name: 'variables not set yet',
+      scenario: {
+        event: 'push',
+        vars: { TF_STATE_BUCKET: '', AWS_PLAN_ROLE_ARN: '', AWS_APPLY_DEV_ROLE_ARN: '', AWS_APPLY_PROD_ROLE_ARN: '' },
+        prodChanges: true,
+      },
+      expected: { 'deploy-dev': 'skipped', 'plan-prod': 'skipped', 'deploy-prod': 'skipped' },
+    },
+    {
+      name: 'plan-prod fails after it set has_changes',
+      scenario: { event: 'push', prodChanges: true, outcomes: { 'plan-prod': 'failure' } },
+      expected: { 'deploy-dev': 'success', 'plan-prod': 'failure', 'deploy-prod': 'skipped' },
+    },
+  ];
+  for (const { name, scenario, expected } of cases) {
+    assert.deepEqual(simulate(scenario), expected, name);
+  }
+});
+
+test('a failed or cancelled deploy-dev stops plan-prod; a skipped deploy-dev does not', () => {
+  // A change must work in dev before prod is planned. A skipped deploy-dev
+  // (DEV_AUTO_APPLY off) is no signal about the change, so prod is planned.
+  for (const outcome of ['failure', 'cancelled']) {
+    for (const event of ['push', 'workflow_dispatch']) {
+      assert.deepEqual(simulate({ event, prodChanges: true, outcomes: { 'deploy-dev': outcome } }),
+        { 'deploy-dev': outcome, 'plan-prod': 'skipped', 'deploy-prod': 'skipped' }, `${event}, deploy-dev ${outcome}`);
+    }
+  }
+  for (const event of ['push', 'workflow_dispatch']) {
+    assert.equal(simulate({ event, vars: { DEV_AUTO_APPLY: 'false' }, prodChanges: true })['plan-prod'], 'success',
+      `${event}, deploy-dev skipped`);
+  }
+});
+
+test('every job that needs another job has a status check function and reads the result of each need', () => {
+  let checked = 0;
+  for (const name of jobNames()) {
+    const needs = needsOf(name);
+    if (needs.length === 0) {
+      continue;
+    }
+    checked += 1;
+    const expression = condition(jobLines(name));
+    const calls = tokenize(expression).filter((t) => t.type === 'call').map((t) => t.value);
+    assert.ok(calls.some((c) => statusFunctions.includes(c)),
+      `${name}: without a status check function GitHub adds success(), and a skipped job earlier in the chain skips ${name}`);
+    assert.equal(calls.includes('always'), false, `${name}: always() also runs in a cancelled workflow; use !cancelled()`);
+    assert.ok(expression.startsWith('!cancelled() && '), `${name}: a cancelled run starts no later job`);
+    for (const need of needs) {
+      assert.ok(expression.includes(`needs.${need}.result == `), `${name} must check needs.${need}.result`);
+    }
+  }
+  assert.equal(checked, 2, 'plan-prod and deploy-prod have needs');
 });
 
 // The sed command of a summary script.

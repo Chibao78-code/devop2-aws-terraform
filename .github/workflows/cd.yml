@@ -145,14 +145,20 @@ jobs:
 
   plan-prod:
     # After deploy-dev, so a change reaches dev before prod is planned.
-    # failure() and cancelled() are status check functions, so GitHub does not
-    # add the implicit success(): the job runs when deploy-dev succeeded or
-    # was skipped (DEV_AUTO_APPLY off), and not when it failed or was
-    # cancelled (GitHub docs, Workflow syntax, jobs.<job_id>.needs). Skipped
-    # until both roles exist.
+    # Without a status check function in the if, GitHub adds success(), and
+    # a skipped deploy-dev (DEV_AUTO_APPLY off) would skip this job; a skip
+    # or a failure "applies to all jobs in the dependency chain from the
+    # point of failure or skip onwards"
+    # (https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds,
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions).
+    # !cancelled() is a status check function, so GitHub adds nothing, and
+    # the result of deploy-dev decides: success or skipped plans prod; a
+    # failed or cancelled deploy-dev does not, because a change must work in
+    # dev first. Skipped until both roles exist.
     needs: deploy-dev
     if: >-
-      !failure() && !cancelled() &&
+      !cancelled() &&
+      (needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       vars.TF_STATE_BUCKET != '' &&
       vars.AWS_PLAN_ROLE_ARN != '' &&
@@ -314,8 +320,15 @@ jobs:
   deploy-prod:
     # Only when plan-prod found changes, so a merge that does not touch prod,
     # and a merge while prod is torn down, ask for no approval.
+    # The if needs its own status check function: with the implicit
+    # success(), a skipped deploy-dev two jobs up would skip this job through
+    # the chain, even after plan-prod succeeded with changes (links at
+    # plan-prod). !cancelled() turns that off, so the result of the direct
+    # need plan-prod is checked instead.
     needs: plan-prod
     if: >-
+      !cancelled() &&
+      needs.plan-prod.result == 'success' &&
       needs.plan-prod.outputs.has_changes == 'true' &&
       github.ref == 'refs/heads/main' &&
       vars.TF_STATE_BUCKET != '' &&
