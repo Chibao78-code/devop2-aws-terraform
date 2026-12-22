@@ -8,9 +8,20 @@ output "role_arn" {
   value       = aws_iam_role.this.arn
 }
 
+# The instance profile can exist before the role has its policies. An
+# instance that boots with it then has no right to download its release or to
+# register with Systems Manager, and its boot script fails. depends_on makes
+# every user of this output wait for the policies.
 output "instance_profile_name" {
-  description = "Name of the instance profile that holds the role, <name_prefix>-app. The launch template refers to it (Task 9)."
+  description = "Name of the instance profile that holds the role, <name_prefix>-app. The launch template refers to it (Task 9). Available only after the role has its managed and inline policies."
   value       = aws_iam_instance_profile.this.name
+
+  depends_on = [
+    aws_iam_role_policy_attachment.ssm,
+    aws_iam_role_policy.artifacts,
+    aws_iam_role_policy_attachments_exclusive.this,
+    aws_iam_role_policies_exclusive.this,
+  ]
 }
 
 output "instance_profile_arn" {

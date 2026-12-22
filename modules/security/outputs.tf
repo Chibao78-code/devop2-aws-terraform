@@ -3,9 +3,19 @@ output "alb_sg_id" {
   value       = aws_security_group.alb.id
 }
 
+# The group ID is known as soon as the group exists, before its rules. A new
+# group without rules allows no traffic in or out (Terraform removes the
+# default egress rule), so an instance that boots in it before the rules
+# exist cannot download its release, and the load balancer cannot reach it.
+# depends_on makes every user of this output wait for the rules.
 output "app_sg_id" {
-  description = "ID of the app security group. The launch template uses it (Task 9)."
+  description = "ID of the app security group. The launch template uses it (Task 9). Available only after the ingress rule from the load balancer and the HTTPS egress rule exist."
   value       = aws_security_group.app.id
+
+  depends_on = [
+    aws_vpc_security_group_ingress_rule.app_from_alb,
+    aws_vpc_security_group_egress_rule.app_https,
+  ]
 }
 
 output "app_port" {

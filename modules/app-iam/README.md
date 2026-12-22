@@ -62,7 +62,7 @@ Task 14 creates a permissions boundary and passes its ARN in `permissions_bounda
 |---|---|
 | `role_name` | Name of the role, `<name_prefix>-app` |
 | `role_arn` | ARN of the role. Contains the account ID: do not commit it or paste it unmasked |
-| `instance_profile_name` | Name of the instance profile, `<name_prefix>-app`. Used by the launch template (Task 9) |
+| `instance_profile_name` | Name of the instance profile, `<name_prefix>-app`. Used by the launch template (Task 9). The output waits for the managed and inline policies of the role, so an instance never boots with a role that cannot yet download its release |
 | `instance_profile_arn` | ARN of the instance profile. Contains the account ID |
 | `artifacts_read_arn` | Resource of the inline policy statement. Root module tests read it to check which bucket and prefix reach the module |
 

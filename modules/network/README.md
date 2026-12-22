@@ -52,7 +52,7 @@ The input checks run during `terraform plan`, before anything is created. Withou
 | `vpc_cidr` | IPv4 CIDR block of the VPC |
 | `public_subnet_ids` | IDs of the public subnets, in the order of `azs` |
 | `public_subnet_cidr_blocks` | IPv4 CIDR blocks of the public subnets, in the order of `azs`. Root module tests read this output to check which blocks the subnets get |
-| `private_subnet_ids` | IDs of the private subnets, in the order of `azs` |
+| `private_subnet_ids` | IDs of the private subnets, in the order of `azs`. The output waits for the private routes, the route table associations and the S3 endpoint, so an Auto Scaling Group that uses it launches instances only when they can reach the internet and S3 |
 | `private_subnet_cidr_blocks` | IPv4 CIDR blocks of the private subnets, in the order of `azs`. Root module tests read this output to check which blocks the subnets get |
 | `private_route_table_ids` | IDs of the private route tables, one per AZ, in the order of `azs` |
 | `nat_gateway_ids` | IDs of the NAT gateways: one (in `azs[0]`) when `single_nat_gateway` is `true`, otherwise one per AZ in the order of `azs` |

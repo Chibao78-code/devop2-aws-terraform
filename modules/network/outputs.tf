@@ -21,9 +21,21 @@ output "public_subnet_cidr_blocks" {
   value       = [for az in var.azs : aws_subnet.public[az].cidr_block]
 }
 
+# A subnet ID is known as soon as the subnet exists, before its route table,
+# its NAT route and the S3 endpoint are in place. An Auto Scaling Group that
+# launches into these subnets would then boot instances that cannot reach
+# dnf, S3 or Systems Manager, and their boot script fails. depends_on makes
+# every user of this output wait until the private subnets can reach the
+# internet through the NAT gateway and S3 through the gateway endpoint.
 output "private_subnet_ids" {
-  description = "IDs of the private subnets, in the order of azs."
+  description = "IDs of the private subnets, in the order of azs. Available only after the private routes, the route table associations and the S3 endpoint exist, so instances launched into them can reach the internet and S3 at their first boot."
   value       = [for az in var.azs : aws_subnet.private[az].id]
+
+  depends_on = [
+    aws_route_table_association.private,
+    aws_route.private,
+    aws_vpc_endpoint.s3,
+  ]
 }
 
 output "private_subnet_cidr_blocks" {
