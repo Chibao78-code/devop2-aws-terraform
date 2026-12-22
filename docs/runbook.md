@@ -122,7 +122,7 @@ terraform destroy
 
 Check the Billing console the next day.
 
-After the destroy, the EC2 console (**Load balancers**) shows no `devop2-<env>-alb`, **Instances** shows no running instance with the tag `Project = devop2` (Task 9), and the VPC console shows no NAT gateway in the Available state and no Elastic IP with the tag `Project = devop2`. A load balancer with deletion protection on (prod, Task 11) cannot be deleted; see "Tear down prod".
+After the destroy, the EC2 console (**Load balancers**) shows no `devop2-<env>-alb`, **Instances** shows no running instance with the tag `Project = devop2` (Task 9), and the VPC console shows no NAT gateway in the Available state and no Elastic IP with the tag `Project = devop2`. A load balancer with deletion protection on (prod, Task 11) cannot be deleted; see "Tear down prod (Task 11)".
 
 ## Local quality checks
 
@@ -355,6 +355,57 @@ What restored the service, by itself or by hand.
 Save the postmortem of drill 1 in `docs/evidence/task-10.md`.
 
 ## Tear down prod (Task 11)
+
+prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS refuses to delete a load balancer while deletion protection is on, so a plain teardown of prod removes the other resources it can and then fails on `devop2-prod-alb`, which leaves a half-deleted environment that still bills for the load balancer. Turn the protection off first, through Terraform, then tear down.
+
+`-var="alb_deletion_protection=false"` overrides the value in `terraform.tfvars` for that one command only: a `-var` on the command line comes after `terraform.tfvars` in the order in which Terraform reads variable values, and the last value wins ([Terraform, variable definition precedence](https://developer.hashicorp.com/terraform/language/values/variables#variable-definition-precedence)). No file changes, and the next deployment of prod turns protection on again.
+
+1. Sign in (see the top of this runbook), then initialize prod with its backend file (`envs/prod/backend.hcl`, see "Backend configuration file"):
+
+   ```powershell
+   $env:AWS_PROFILE = "devop2"
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\prod"
+   terraform init -backend-config=backend.hcl
+   ```
+
+2. Plan the change that turns deletion protection off, then run the saved plan (**changes AWS**):
+
+   ```powershell
+   terraform plan -var="alb_deletion_protection=false" -out=tfplan
+   terraform apply tfplan
+   ```
+
+   Expected plan: `Plan: 0 to add, 1 to change, 0 to destroy.`, one in-place update of `module.alb.aws_lb.this` with `enable_deletion_protection = true -> false`. Stop if anything else changes. A newer Amazon Linux AMI since the deployment, for example, also changes the launch template and starts an instance refresh; tear down right after the evidence is saved to avoid that.
+
+3. Check that the protection is off: EC2 console, **Load balancers**, `devop2-prod-alb`, tab **Attributes**, "Deletion protection" is off. Or, read-only:
+
+   ```powershell
+   $lb = aws elbv2 describe-load-balancers --names devop2-prod-alb --query "LoadBalancers[0].LoadBalancerArn" --output text --region ap-southeast-1
+   aws elbv2 describe-load-balancer-attributes --load-balancer-arn $lb --query "Attributes[?Key=='deletion_protection.enabled'].Value" --output text --region ap-southeast-1
+   ```
+
+   Expected: `false`. `$lb` holds the account ID: do not paste it.
+
+4. Tear prod down with the same override, so that the configuration matches what AWS has now (**changes AWS**):
+
+   ```powershell
+   terraform destroy -var="alb_deletion_protection=false"
+   ```
+
+   Without the override, Terraform would read `true` from `terraform.tfvars` and plan to turn protection back on before it deletes the load balancer. Expected: `Plan: 0 to add, 0 to change, 41 to destroy.` and, after `yes`, `Destroy complete! Resources: 41 destroyed.` (41 is the number of resources of a full prod deployment of Task 11).
+
+5. Check that nothing of prod is left. Every command is read-only and must print nothing, except the first one, which must fail with `LoadBalancerNotFound`:
+
+   ```powershell
+   aws elbv2 describe-load-balancers --names devop2-prod-alb --region ap-southeast-1
+   aws ec2 describe-nat-gateways --filter "Name=tag:Environment,Values=prod" "Name=state,Values=pending,available,deleting" --query "NatGateways[].[NatGatewayId,State]" --output text --region ap-southeast-1
+   aws ec2 describe-addresses --filters "Name=tag:Environment,Values=prod" --query "Addresses[].[AllocationId,PublicIp]" --output text --region ap-southeast-1
+   aws ec2 describe-instances --filters "Name=tag:Environment,Values=prod" "Name=instance-state-name,Values=pending,running,stopping,stopped" --query "Reservations[].Instances[].InstanceId" --output text --region ap-southeast-1
+   ```
+
+   A deleted NAT gateway stays visible in the `deleted` state for a while; the state filter leaves it out. Or check in the consoles: **Load balancers** (EC2) shows no `devop2-prod-alb`; **NAT gateways** and **Elastic IPs** (VPC) show none with `Environment = prod` except NAT gateways in the `Deleted` state; **Instances** (EC2) shows none running with `Environment = prod`.
+
+`terraform.tfvars` keeps `alb_deletion_protection = true`, so the next deployment of prod turns the protection on again.
 
 ## Handling drift (Task 15)
 
