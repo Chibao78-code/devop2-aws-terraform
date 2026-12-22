@@ -79,7 +79,7 @@ module "compute" {
 | `app_sg_id` | `string` | | The app security group, from `modules/security`; the only group of the instances |
 | `private_subnet_ids` | `list(string)` | | At least 2 different private subnets, one per Availability Zone |
 | `target_group_arn` | `string` | | Target group ARN, from `modules/alb` |
-| `min_size` | `number` | | Whole number, at least 1 |
+| `min_size` | `number` | | Whole number, at least 2: one instance per Availability Zone |
 | `max_size` | `number` | | Whole number, at least `min_size` |
 | `health_check_grace_period_seconds` | `number` | `300` | Whole number from 60 to 1800 |
 | `root_volume_size_gib` | `number` | `8` | Whole number from 8 to 64, and at least the root snapshot of the AMI |
@@ -134,6 +134,6 @@ The tests use `mock_provider "aws"` and need no AWS credentials. The mock gives 
 - the group: name, exactly the subnets and the target group passed in, ELB health check with a 300-second grace period, `min_size` and `max_size`, the template ID and its `latest_version` (not `$Latest`), the 7 group metrics;
 - every output, read from the right resource;
 - custom sizes, grace period and volume size;
-- that one subnet, two equal subnets, `min_size` above `max_size`, `min_size` 0, a fractional `max_size`, an instance type without a size or in capital letters, a parameter name instead of an AMI ID, a grace period of 59 or 1801 seconds, port 80, a key with shell characters or without `.zip`, a version with a space or starting with `.`, a bucket name with `*`, a 4 GiB volume and a prefix with `_` are rejected.
+- that one subnet, two equal subnets, `min_size` above `max_size`, `min_size` 0 or 1, a fractional `max_size`, an instance type without a size or in capital letters, a parameter name instead of an AMI ID, a grace period of 59 or 1801 seconds, port 80, a key with shell characters or without `.zip`, a version with a space or starting with `.`, a bucket name with `*`, a 4 GiB volume and a prefix with `_` are rejected.
 
 By reading `main.tf`: the group sets no `desired_capacity`, and the launch template sets no `key_name` (the test also checks `key_name == null`).

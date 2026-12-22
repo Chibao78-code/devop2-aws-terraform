@@ -406,15 +406,15 @@ run "custom_sizes_grace_period_and_volume" {
   command = plan
 
   variables {
-    min_size                          = 1
-    max_size                          = 1
+    min_size                          = 3
+    max_size                          = 6
     health_check_grace_period_seconds = 120
     root_volume_size_gib              = 20
   }
 
   assert {
-    condition     = aws_autoscaling_group.this.min_size == 1 && aws_autoscaling_group.this.max_size == 1
-    error_message = "min_size may equal max_size."
+    condition     = aws_autoscaling_group.this.min_size == 3 && aws_autoscaling_group.this.max_size == 6
+    error_message = "min_size and max_size must follow the inputs."
   }
 
   assert {
@@ -510,6 +510,19 @@ run "rejects_min_size_of_0" {
 
   variables {
     min_size = 0
+  }
+
+  expect_failures = [var.min_size]
+}
+
+# One instance lives in one Availability Zone, so one instance or zone
+# failure would take the site down.
+run "rejects_min_size_of_1" {
+  command = plan
+
+  variables {
+    min_size = 1
+    max_size = 4
   }
 
   expect_failures = [var.min_size]

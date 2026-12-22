@@ -186,3 +186,15 @@ run "root_passes_inputs_to_compute_module" {
     error_message = "The dev root must pass app_port and the release of its environment to the compute module."
   }
 }
+
+# One instance lives in one Availability Zone. The root rejects it itself,
+# so prod, which reuses these files, cannot set it either.
+run "rejects_asg_min_size_of_1" {
+  command = plan
+
+  variables {
+    asg_min_size = 1
+  }
+
+  expect_failures = [var.asg_min_size]
+}

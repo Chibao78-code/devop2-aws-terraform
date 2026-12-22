@@ -65,11 +65,11 @@ variable "target_group_arn" {
 
 variable "min_size" {
   type        = number
-  description = "Smallest number of instances in the group. The group starts with this many; Task 10's scaling changes the desired capacity between min_size and max_size."
+  description = "Smallest number of instances in the group, at least 2: one per Availability Zone, so that one instance or one zone can fail and the site keeps answering. The group starts with this many; the scaling policy changes the desired capacity between min_size and max_size."
 
   validation {
-    condition     = var.min_size >= 1 && floor(var.min_size) == var.min_size
-    error_message = "min_size must be a whole number of at least 1."
+    condition     = var.min_size >= 2 && floor(var.min_size) == var.min_size
+    error_message = "min_size must be a whole number of at least 2, one instance per Availability Zone."
   }
 }
 

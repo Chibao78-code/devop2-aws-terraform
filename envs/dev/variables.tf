@@ -75,6 +75,13 @@ variable "instance_type" {
 variable "asg_min_size" {
   type        = number
   description = "Smallest number of app instances. At least 2, one per Availability Zone, so that one instance or zone can fail."
+
+  # The compute module checks this too; the root checks it itself, so the
+  # error names the variable of terraform.tfvars.
+  validation {
+    condition     = var.asg_min_size >= 2
+    error_message = "asg_min_size must be at least 2, one instance per Availability Zone."
+  }
 }
 
 variable "asg_max_size" {
