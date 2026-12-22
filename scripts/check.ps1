@@ -4,9 +4,9 @@
 
 .DESCRIPTION
     Steps, in order. A step is skipped when there is nothing for it to check.
-      0. compare envs (dev, prod): when both exist, their top-level .tf
-         files must be identical; terraform.tf may differ only in the line
-         with the backend key
+      0. compare envs (dev, prod): when both exist, their top-level .tf and
+         .tf.json files must be identical; terraform.tf may differ only in
+         the backend key line, and each key must be <env>/terraform.tfstate
       1. terraform fmt -check -recursive (repository root)
       2. For every Terraform directory (bootstrap, modules/*, envs/*):
          terraform init -backend=false, terraform validate,
@@ -151,32 +151,68 @@ function Get-RootFileText {
     return ($lines -join "`n")
 }
 
+function Get-RootFileName {
+    # Top-level Terraform files of a root: *.tf and *.tf.json, hidden ones
+    # included.
+    param([string]$Root)
+    return @(Get-ChildItem -LiteralPath $Root -File -Force |
+        Where-Object { $_.Name.EndsWith('.tf') -or $_.Name.EndsWith('.tf.json') } |
+        ForEach-Object { $_.Name } |
+        Sort-Object)
+}
+
+function Get-BackendKey {
+    # Value of the backend key line in terraform.tf, or $null.
+    param([string]$Root)
+    $path = Join-Path $Root 'terraform.tf'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return $null
+    }
+    foreach ($line in ([System.IO.File]::ReadAllText($path).Replace("`r", '') -split "`n")) {
+        if ($line -match '^\s*key\s*=\s*"([^"]*)"') {
+            return $Matches[1]
+        }
+    }
+    return $null
+}
+
 function Compare-EnvironmentRoot {
     param([string]$First, [string]$Second)
     $problems = New-Object System.Collections.Generic.List[string]
-    $firstNames = @(Get-ChildItem -LiteralPath $First -File | Where-Object { $_.Extension -eq '.tf' } | ForEach-Object { $_.Name } | Sort-Object)
-    $secondNames = @(Get-ChildItem -LiteralPath $Second -File | Where-Object { $_.Extension -eq '.tf' } | ForEach-Object { $_.Name } | Sort-Object)
+    $firstNames = Get-RootFileName -Root $First
+    $secondNames = Get-RootFileName -Root $Second
     $firstLabel = Get-RelativePath -Path $First
     $secondLabel = Get-RelativePath -Path $Second
+    # Names are compared case-sensitively: Linux, where CI runs, treats
+    # Main.tf and main.tf as two files.
     foreach ($name in $firstNames) {
-        if ($secondNames -notcontains $name) {
+        if ($secondNames -cnotcontains $name) {
             $problems.Add("$name exists only in $firstLabel")
         }
     }
     foreach ($name in $secondNames) {
-        if ($firstNames -notcontains $name) {
+        if ($firstNames -cnotcontains $name) {
             $problems.Add("$name exists only in $secondLabel")
         }
     }
     foreach ($name in $firstNames) {
-        if ($secondNames -notcontains $name) {
+        if ($secondNames -cnotcontains $name) {
             continue
         }
-        $isBackendFile = ($name -eq 'terraform.tf')
+        $isBackendFile = ($name -ceq 'terraform.tf')
         $firstText = Get-RootFileText -Path (Join-Path $First $name) -WithoutBackendKey:$isBackendFile
         $secondText = Get-RootFileText -Path (Join-Path $Second $name) -WithoutBackendKey:$isBackendFile
         if ($firstText -cne $secondText) {
             $problems.Add("$name differs between $firstLabel and $secondLabel")
+        }
+    }
+    # The key line is the one allowed difference, so check its value: each
+    # environment keeps its state under its own folder name.
+    foreach ($root in @($First, $Second)) {
+        $expected = (Split-Path -Leaf $root) + '/terraform.tfstate'
+        $actual = Get-BackendKey -Root $root
+        if ($actual -cne $expected) {
+            $problems.Add("backend key in $(Get-RelativePath -Path $root)/terraform.tf is '$actual', expected '$expected'")
         }
     }
     return , $problems
@@ -192,7 +228,7 @@ if ((Test-Path -LiteralPath $devRoot -PathType Container) -and (Test-Path -Liter
         foreach ($line in $differences) {
             Write-Host "  $line" -ForegroundColor Red
         }
-        Stop-WithFailure -Name 'compare envs (dev, prod)' -ExitCode 1 -Message 'envs/dev and envs/prod must have the same top-level .tf files; only the backend key line in terraform.tf may differ. Put environment differences in terraform.tfvars.'
+        Stop-WithFailure -Name 'compare envs (dev, prod)' -ExitCode 1 -Message 'envs/dev and envs/prod must have the same top-level .tf and .tf.json files; only the backend key line in terraform.tf may differ, and each key must be <env>/terraform.tfstate. Put environment differences in terraform.tfvars.'
     }
     Add-Result -Name 'compare envs (dev, prod)' -Status 'PASS'
 }
