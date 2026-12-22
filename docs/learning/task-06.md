@@ -133,7 +133,7 @@ Branch `task-06-load-balancer` đã có commit của agent. Push theo thứ tự
 
 **Deregistration delay.** Khi một máy rời target group (scale in, instance refresh ở Task 10), ALB ngừng gửi request mới tới máy đó nhưng giữ các request đang chạy trong một khoảng thời gian (trạng thái `draining`), rồi mới cắt. Mặc định là 300 giây, nghĩa là mỗi máy cũ bị giữ 5 phút trong lúc deploy. App trả lời trong vài mili giây, nên 30 giây là đủ, và deploy nhanh hơn nhiều.
 
-**Idle timeout.** ALB giữ kết nối tới trình duyệt và tới máy app mở để dùng lại. Kết nối không có dữ liệu quá 60 giây (mặc định) thì ALB đóng. Nếu app đóng kết nối rảnh sớm hơn ALB, có lúc ALB vừa gửi request trên một kết nối mà app vừa đóng, và khách nhận 502. Vì vậy app ở Task 7 giữ kết nối rảnh 65 giây, lâu hơn ALB (quyết định D-06).
+**Idle timeout.** ALB giữ kết nối tới trình duyệt và tới máy app mở để dùng lại. Kết nối không có dữ liệu quá 60 giây (mặc định) thì ALB đóng. Nếu app đóng kết nối rảnh sớm hơn ALB, có lúc ALB vừa gửi request trên một kết nối mà app vừa đóng, và khách nhận 502. Vì vậy app ở Task 7 giữ kết nối rảnh 65 giây, lâu hơn idle timeout 60 giây của ALB, để ALB luôn là bên đóng kết nối rảnh trước (`KEEP_ALIVE_TIMEOUT_MS` trong `app/src/server.js`).
 
 **Drop invalid header fields.** Tên header HTTP hợp lệ chỉ có chữ, số và gạch nối. Bật `drop_invalid_header_fields` thì ALB bỏ header sai dạng thay vì chuyển cho app, giảm rủi ro tấn công kiểu HTTP request smuggling. Mặc định của provider là `false`, nên phải ghi rõ trong code.
 
@@ -152,7 +152,7 @@ Branch `task-06-load-balancer` đã có commit của agent. Push theo thứ tự
 
 Các check pass mà không cần skip: `CKV_AWS_131` (drop header), `CKV_AWS_328` (desync mitigation mặc định `defensive`), `CKV_AWS_261` (target group có health check), `CKV2_AWS_74`, `CKV2_AWS_76`.
 
-`CKV2_AWS_5` của SG ALB: agent đã thử gỡ skip, vì giờ ALB dùng SG này. Checkov ở gốc repo vẫn báo `module.security.aws_security_group.alb` chưa gắn: ID của SG đi qua output của module `security` rồi vào biến của module `alb`, và Checkov không lần theo đường đó. Skip được giữ, lý do đổi thành "Checkov báo nhầm vì đánh giá module riêng lẻ" (quyết định 16 c của PO). Test của root (`alb_uses_public_subnets_and_alb_security_group`) chứng minh ALB nhận đúng SG.
+`CKV2_AWS_5` của SG ALB: agent đã thử gỡ skip, vì giờ ALB dùng SG này. Checkov ở gốc repo vẫn báo `module.security.aws_security_group.alb` chưa gắn: ID của SG đi qua output của module `security` rồi vào biến của module `alb`, và Checkov không lần theo đường đó. Skip được giữ, lý do đổi thành "Checkov báo nhầm vì đánh giá module riêng lẻ". Đây là một trong các trường hợp PO cho phép skip Checkov, với điều kiện skip có lý do ngay trong resource và một dòng trong ADR 0007. Test của root (`alb_uses_public_subnets_and_alb_security_group`) chứng minh ALB nhận đúng SG.
 
 ## Giải thích code
 

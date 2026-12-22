@@ -26,7 +26,7 @@ Sau task này bạn có:
 | `docs/adr/0001-...md` | Quyết định dùng ADR để ghi lại lý do của các lựa chọn thiết kế |
 | `docs/evidence/task-01.md` | Khung để bạn dán kết quả làm bằng chứng |
 | `docs/learning/task-01.md` | Hướng dẫn này |
-| `docs/plan.md` | Plan chi tiết của cả project. Nằm trong `.gitignore` nên không được commit, vì có thông tin cá nhân và quy tắc cho agent |
+| File kế hoạch chi tiết của project (chỉ có trên máy) | Nằm trong `.gitignore` nên không được commit, vì có thông tin cá nhân và quy tắc cho agent |
 
 ## Bạn cần làm
 

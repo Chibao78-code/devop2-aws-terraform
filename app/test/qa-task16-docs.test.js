@@ -767,20 +767,11 @@ function publishedProblems(file, text) {
   return problems;
 }
 
-// Findings of docs/qa/review-task-16.md that wait for a fix: the internal
-// references of three learning notes (R16-06), the Vietnamese heading quoted
-// in an English evidence file (R16-07) and the missing final newline of the
-// runbook (R16-09). Every other problem fails the test, and so does an entry
-// here that is fixed: remove the entry together with the fix.
+// Findings of a QA review that wait for a fix, one entry per problem: the
+// missing final newline of the runbook (R16-09 of docs/qa/review-task-16.md).
+// Every problem not listed here fails the test, and so does an entry here
+// that is fixed: remove the entry together with the fix.
 const knownProblems = [
-  'docs/evidence/task-04.md: non-ASCII U+00E0',
-  'docs/evidence/task-04.md: non-ASCII U+01B0',
-  'docs/evidence/task-04.md: non-ASCII U+1EDB',
-  'docs/learning/task-01.md: internal reference "docs/plan.md"',
-  'docs/learning/task-02.md: internal reference "D-11"',
-  'docs/learning/task-02.md: internal reference "D-11"',
-  'docs/learning/task-06.md: internal reference "D-06"',
-  'docs/learning/task-06.md: internal reference "quy\u1ebft \u0111\u1ecbnh 16"',
   'docs/runbook.md: no final newline',
 ];
 
