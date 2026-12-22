@@ -13,7 +13,9 @@ module "state_bucket" {
 }
 
 resource "aws_budgets_budget" "monthly" {
-  name         = "devop2-monthly-cost"
+  # devop2-<env>-<component>, with bootstrap as the environment
+  # (docs/conventions.md, "Naming"; decision D-11, QA finding R2-02).
+  name         = "devop2-bootstrap-monthly-budget"
   budget_type  = "COST"
   limit_amount = var.monthly_budget_usd
   limit_unit   = "USD"

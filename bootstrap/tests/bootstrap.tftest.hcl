@@ -13,6 +13,11 @@ run "creates_state_bucket_and_budget" {
   command = apply
 
   assert {
+    condition     = aws_budgets_budget.monthly.name == "devop2-bootstrap-monthly-budget"
+    error_message = "The budget name must follow devop2-<env>-<component> with the bootstrap environment: devop2-bootstrap-monthly-budget."
+  }
+
+  assert {
     condition     = startswith(module.state_bucket.id, "devop2-tfstate-")
     error_message = "The state bucket name must start with devop2-tfstate-."
   }
@@ -107,4 +112,74 @@ run "rejects_negative_budget" {
   }
 
   expect_failures = [var.monthly_budget_usd]
+}
+
+# The AWS Budgets API takes the amount as a string that matches
+# ([0-9]*\.)?[0-9]+. tonumber() accepts more than that, so each of the next
+# runs passes tonumber() but must still be rejected during the plan, not by
+# AWS during the deployment (docs/qa/review-task-02.md, R2-13).
+run "rejects_exponent_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "1e3"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+run "rejects_plus_sign_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "+20"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+run "rejects_trailing_dot_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "20."
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+run "rejects_infinite_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "Inf"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+# The pattern alone accepts "0.0" and "00"; the amount must also be greater
+# than zero.
+run "rejects_zero_decimal_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = "0.0"
+  }
+
+  expect_failures = [var.monthly_budget_usd]
+}
+
+# A leading dot matches the API pattern, so ".5" is a valid amount.
+run "accepts_leading_dot_budget" {
+  command = plan
+
+  variables {
+    monthly_budget_usd = ".5"
+  }
+
+  assert {
+    condition     = aws_budgets_budget.monthly.limit_amount == ".5"
+    error_message = "An amount that matches the Budgets API pattern, such as .5, must pass validation unchanged."
+  }
 }

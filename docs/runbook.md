@@ -59,6 +59,8 @@ The state bucket cannot hold its own state before it exists, so the first apply 
    terraform output -raw state_bucket_name
    ```
 
+   The plan creates the budget `devop2-bootstrap-monthly-budget` (naming rule `devop2-<env>-<component>`). If the Budgets console also shows an older budget named `devop2-monthly-cost`, it was created from another machine and is not in this state; ask the tech lead before you remove it.
+
 4. Create `bootstrap/backend.hcl` with the name printed in step 3 (see "Backend configuration file" below), then uncomment the `backend "s3"` block in `bootstrap/terraform.tf`. The block has no `bucket` line; the bucket name comes from `backend.hcl`.
 5. Move the state into the bucket. Answer `yes` when Terraform asks to copy the existing state:
 

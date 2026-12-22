@@ -53,7 +53,7 @@ Sau task này bạn có:
    ```
 
 5. Trên console S3, mở bucket và kiểm tra tab **Properties** (Bucket Versioning: Enabled; Default encryption: SSE-KMS, Bucket Key: Enabled) và tab **Permissions** (Block all public access: On; Object Ownership: Bucket owner enforced; bucket policy có `DenyInsecureTransport`).
-6. Vào **Billing and Cost Management, Budgets**: thấy `devop2-monthly-cost`, $20, 2 cảnh báo.
+6. Vào **Billing and Cost Management, Budgets**: thấy `devop2-bootstrap-monthly-budget`, $20, 2 cảnh báo. Tên theo quy ước `devop2-<env>-<thành phần>` với môi trường `bootstrap` (QA R2-02, quyết định D-11). Nếu còn thấy budget cũ tên `devop2-monthly-cost` từ máy cũ, đó là budget không có trong state, và bạn sẽ nhận email cảnh báo hai lần; báo TL trước khi xóa nó trên console.
 
 Nếu `terraform init` báo `wsarecv: An established connection was aborted`, chạy `$env:GODEBUG = "http2client=0"` rồi init lại (xem runbook).
 
@@ -120,7 +120,7 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 
 `modules/secure-bucket/variables.tf`: hai `validation` chặn tên bucket sai quy tắc S3 ngay lúc plan, trước khi gọi AWS. Tên có dấu chấm bị cấm vì dấu chấm làm hỏng chứng chỉ HTTPS khi truy cập kiểu `bucket.s3.amazonaws.com`.
 
-`bootstrap/variables.tf`: `budget_email` có `sensitive = true` nên không hiện trong plan và log. `monthly_budget_usd` là string vì API của AWS Budgets nhận số tiền dạng chuỗi; `validation` bảo đảm chuỗi đó là số dương.
+`bootstrap/variables.tf`: `budget_email` có `sensitive = true` nên không hiện trong plan và log. `monthly_budget_usd` là string vì API của AWS Budgets nhận số tiền dạng chuỗi. `validation` đòi hai điều: chuỗi khớp mẫu `^([0-9]*\.)?[0-9]+$` của Budgets API, và giá trị lớn hơn 0. Chỉ dùng `tonumber()` là chưa đủ: hàm này nhận cả `"1e3"`, `"+20"`, `"20."` và `"Inf"`, mà API sẽ từ chối, nhưng chỉ lúc apply (QA R2-13). Mẫu một mình lại nhận `"0"` và `"0.0"`, nên cần thêm điều kiện `> 0`.
 
 `bootstrap/tests/bootstrap.tftest.hcl`: `command = apply` để random sinh hậu tố thật; `expect_failures = [var.monthly_budget_usd]` kiểm tra validation thật sự chặn giá trị `"twenty"`.
 
@@ -130,6 +130,7 @@ QA review (`docs/qa/review-task-02.md`, R2-06 và R2-07) chỉ ra vài quy tắc
 
 - `modules/secure-bucket/tests/secure_bucket.tftest.hcl`: mỗi quy tắc đặt tên còn thiếu có một run riêng, gồm tên 64 ký tự, tên kết thúc bằng gạch ngang, tiền tố `sthree-` và `amzn-s3-demo-`, các hậu tố `--ol-s3`, `--x-s3`, `--table-s3` và `-an`. Hai run `accepts_name_with_3_characters` và `accepts_name_with_63_characters` kiểm chiều ngược lại: tên hợp lệ dài đúng 3 và đúng 63 ký tự phải được chấp nhận. Hai run này còn assert `length(var.name)`, để chắc chuỗi trong test dài đúng như tên run nói.
 - `bootstrap/tests/bootstrap.tftest.hcl`: hai assert về notification kiểm thêm `comparison_operator == "GREATER_THAN"` và danh sách người nhận có đúng 1 địa chỉ là `var.budget_email`. Hai run mới chứng minh validation từ chối `"0"` và `"-5"`.
+- Sau QA Task 4 (quyết định D-11): run `creates_state_bucket_and_budget` assert tên budget là `devop2-bootstrap-monthly-budget`; các run `rejects_exponent_budget`, `rejects_plus_sign_budget`, `rejects_trailing_dot_budget`, `rejects_infinite_budget` và `rejects_zero_decimal_budget` chặn `"1e3"`, `"+20"`, `"20."`, `"Inf"` và `"0.0"`; run `accepts_leading_dot_budget` nhận `".5"`, vì mẫu của API cho phép. Thử phá: bỏ điều kiện `> 0` thì run `rejects_zero_budget` fail với `Missing expected failure`.
 
 **Vì sao test cả đầu vào sai.** Validation cũng là code. Một regex sửa nhầm vẫn chạy bình thường, và không ai biết nó đã ngừng chặn tên sai. Run có `expect_failures` chứng minh validation chặn đúng thứ cần chặn, ngay lúc plan, trước khi gọi AWS. Giá trị ở biên (3, 63 và 64 ký tự) là chỗ hay sai lệch một đơn vị, nên mỗi biên có test riêng. Test cho tên hợp lệ ở biên cũng cần, vì validation quá chặt sẽ từ chối tên đúng.
 
