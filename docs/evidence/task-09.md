@@ -24,7 +24,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-09.md)
+(Expected: `Plan: 38 to add, 0 to change, 0 to destroy.` from an empty state, or `Plan: 4 to add, 1 to change, 0 to destroy.` on the Task 8 state, where the change is the health check of `module.alb.aws_lb_target_group.app`. Details in docs/learning/task-09.md)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -54,6 +54,13 @@ EC2 console, **Auto Scaling groups**, `devop2-dev-app`:
 - [ ] **Instance management**: 2 instances InService and Healthy, one in `ap-southeast-1a` and one in `ap-southeast-1b`
 - [ ] **Details**: health check type ELB, launch template `devop2-dev-app` at its latest version, subnets `devop2-dev-private-ap-southeast-1a` and `devop2-dev-private-ap-southeast-1b`
 - [ ] **Integrations**: target group `devop2-dev-app`
+
+```text
+> aws autoscaling describe-scaling-activities --region ap-southeast-1 --auto-scaling-group-name devop2-dev-app --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table
+(paste the table)
+```
+
+- [ ] Only the 2 launches. A "Terminating ... unhealthy" activity right after the first deployment means an instance booted before its network or role was ready; read the user data journal of the replacement instance (section "Session Manager") and report the result
 
 ```text
 > aws ec2 describe-instances --region ap-southeast-1 --filters "Name=tag:aws:autoscaling:groupName,Values=devop2-dev-app" "Name=instance-state-name,Values=running" --query "Reservations[].Instances[].[InstanceId,Placement.AvailabilityZone,PublicIpAddress,MetadataOptions.HttpTokens,MetadataOptions.HttpPutResponseHopLimit]" --output table
@@ -91,10 +98,12 @@ Install the Session Manager plugin first ([AWS docs](https://docs.aws.amazon.com
 
 ```text
 > aws ssm start-session --region ap-southeast-1 --target <instance-id>
-systemctl status app --no-pager
+sudo systemctl status app --no-pager
 systemctl show app -p User
 node-24 --version
 curl -s http://localhost:3000/health
+sudo journalctl -t devop2-user-data --no-pager
+ls -l /opt/app
 sudo systemctl restart app
 sudo journalctl -u app --no-pager -n 20
 exit
@@ -102,10 +111,13 @@ exit
 ```
 
 - [ ] The session opens without an SSH key and without port 22
-- [ ] `app.service` is active (running), and `User=app`
+- [ ] `app.service` is active (running), its command is `/usr/bin/node-24 /opt/app/current/server.js`, and `User=app`
 - [ ] `node-24 --version` prints a 24.x version
 - [ ] `/health` returns `{"status":"ok"}`
-- [ ] The journal shows the shutdown line of the app, then a new startup line, after the restart
+- [ ] The user data journal (`journalctl -t devop2-user-data`) shows, in this order: `installing Node.js 24 and unzip`, `downloading s3://devop2-artifacts-<hex>/app/dev/app-<version>.zip`, `unpacking release <version> into /opt/app/<version>`, `writing app.service`, `app.service started`, and no `failed at line` line
+- [ ] Artifact download without `kms:Decrypt`: the `unpacking` line follows the `downloading` line, so the instance role downloaded the artifact with `s3:GetObject` only. The artifacts bucket encrypts with the AWS managed key `aws/s3`, and the role has no `kms:Decrypt` in its own policies. Result: ___ (if an `AccessDenied` that names `kms:Decrypt` appears instead, tear the environment down and report it)
+- [ ] `ls -l /opt/app` shows `current -> /opt/app/<version>`, owned by root
+- [ ] The journal shows the shutdown line of the app (`"event":"stopped","forced":false`), then a new startup line (`"event":"started"`), after the restart
 
 ## Destroy at the end of the session
 

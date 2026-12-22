@@ -14,18 +14,18 @@ As a DevOps engineer, I want an Auto Scaling Group that launches app instances f
 ## Scope
 
 - Root `envs/dev`:
-  - AMI: `data "aws_ssm_parameter"` for the public parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` ([AL2023 docs](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html)). Its `insecure_value` goes to the module as `image_id`. A newer AMI shows up in the plan as a change of `image_id` and rolls out through the instance refresh of Task 10, as ADR 0004 (Task 07) records. Tests replace the parameter with `override_data`.
+  - AMI: `data "aws_ssm_parameter"` for the public parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` ([AL2023 docs](https://docs.aws.amazon.com/linux/al2023/ug/ec2.html)). Its `insecure_value` goes to the module as `ami_id`. A newer AMI shows up in the plan as a change of `image_id` and rolls out through the instance refresh of Task 10, as ADR 0004 (Task 07) records. Tests replace the parameter with `override_data`.
   - `local.tags` with `Project`, `Environment`, `Owner`, `ManagedBy` and `Repository`. `providers.tf` uses it for `default_tags`, and the compute module gets the same map for `tag_specifications`, because `default_tags` do not reach the instances and volumes that an Auto Scaling Group launches (`docs/conventions.md`, "Tags").
   - New variables for the instance type and the minimum and maximum size of the group. `terraform.tfvars` sets `t3.micro`, 2 and 4 (`docs/conventions.md`, "Environments and IP plan").
   - `module "compute"` with the private subnet IDs (Task 04), the app security group (Task 05), the target group ARN (Task 06), the artifacts bucket name, the artifact key and the version (Task 07), the instance profile name (Task 08), `app_port` and `local.tags`.
   - Output `asg_name`.
 - Module `modules/compute`:
-  - Inputs: `name_prefix`, `image_id`, `instance_type`, `subnet_ids` (at least 2, validated), `security_group_id`, `instance_profile_name`, `target_group_arn`, `min_size`, `max_size`, `health_check_grace_period_seconds`, `artifacts_bucket_name`, `artifact_key`, `app_version`, `app_port` and `tags`.
+  - Inputs (`modules/compute/variables.tf`): `name_prefix`, `ami_id`, `instance_type`, `instance_profile_name`, `app_sg_id`, `private_subnet_ids` (at least 2 different subnets, validated), `target_group_arn`, `min_size`, `max_size`, `health_check_grace_period_seconds` (default 300), `root_volume_size_gib` (default 8), `artifacts_bucket_name`, `artifact_key`, `app_version`, `app_port` (default 3000) and `tags`.
   - `aws_launch_template.this`, named `<name_prefix>-app`:
-    - `image_id`, `instance_type`, and `iam_instance_profile` with the instance profile name.
-    - No public IP address: a `network_interfaces` block with `associate_public_ip_address = false` and the app security group. Whether the security group then goes into `network_interfaces` or `vpc_security_group_ids`: to verify with `terraform providers schema -json` and the provider documentation of v6.75.0.
+    - `image_id = var.ami_id`, `instance_type`, and `iam_instance_profile` with the instance profile name.
+    - No public IP address: a `network_interfaces` block with `associate_public_ip_address = false` and `security_groups = [var.app_sg_id]`. With a `network_interfaces` block, the security groups go there and not into `vpc_security_group_ids` (`modules/compute/main.tf`).
     - `metadata_options` with `http_endpoint = "enabled"`, `http_tokens = "required"` and `http_put_response_hop_limit = 1`. The provider defaults are `"optional"` and 1.
-    - `block_device_mappings` for the root volume, with `ebs` set to `volume_type = "gp3"`, `encrypted = true` and `delete_on_termination = true`. The device name of the AL2023 root volume and its default size come from the AMI (to verify; the cost estimate assumes 8 GB).
+    - `block_device_mappings` for the root volume, with `ebs` set to `volume_size = var.root_volume_size_gib`, `volume_type = "gp3"`, `encrypted = true` and `delete_on_termination = true`. The device name comes from `data "aws_ami"` for `ami_id`, and a precondition rejects a `root_volume_size_gib` smaller than the root snapshot of the AMI. The cost estimate assumes 8 GB.
     - `ebs_optimized = true`, and `monitoring` with `enabled = false`: basic monitoring only.
     - `tag_specifications` for the resource types `instance` and `volume`, with `var.tags` and `Name = "<name_prefix>-app"`.
     - No `key_name`, so no SSH key exists.
@@ -34,8 +34,8 @@ As a DevOps engineer, I want an Auto Scaling Group that launches app instances f
     1. Install Node.js 24 with `dnf install -y nodejs24`. The package provides the executable `/usr/bin/node-24` ([AL2023 docs](https://docs.aws.amazon.com/linux/al2023/ug/nodejs.html)).
     2. Create a system user `app` that cannot log in.
     3. Download `s3://<artifacts_bucket_name>/<artifact_key>` with the AWS CLI and an explicit `--region`. The request goes through the S3 gateway endpoint (Task 04) and uses the instance role (Task 08). Whether the AWS CLI is on the standard AL2023 AMI: to verify.
-    4. Unzip it into `/opt/app`, owned by root and readable by `app`. Which unzip tool is on the AMI: to verify.
-    5. Write the systemd unit `app.service`: `User=app`, `ExecStart=/usr/bin/node-24 /opt/app/server.js`, `Environment=PORT=<app_port>` and `Environment=APP_VERSION=<app_version>`, `Restart=always`, and sandbox options (assumption: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`; names to verify in the `systemd.exec` manual). `TimeoutStopSec` is longer than the shutdown deadline of the app (Task 07).
+    4. Unzip it into `/opt/app/<app_version>`, owned by root and readable by `app`, and point the symlink `/opt/app/current` to that folder, so each release has its own folder. Which unzip tool is on the AMI: to verify.
+    5. Write the systemd unit `app.service`: `User=app`, `WorkingDirectory=/opt/app/current`, `ExecStart=/usr/bin/node-24 /opt/app/current/server.js`, `Environment=PORT=<app_port>` and `Environment=APP_VERSION=<app_version>`, `Restart=always`, and sandbox options (assumption: `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`; names to verify in the `systemd.exec` manual). `TimeoutStopSec` is longer than the shutdown deadline of the app (Task 07).
     6. `systemctl daemon-reload` and `systemctl enable --now app`.
     - If a step fails, the app does not start, the instance fails the ELB health check, and the group replaces it.
   - `aws_autoscaling_group.this`, named `<name_prefix>-app`:
@@ -64,9 +64,9 @@ As a DevOps engineer, I want an Auto Scaling Group that launches app instances f
 - [ ] `terraform test` in `modules/compute`: the root volume mapping has `volume_type = "gp3"` and `encrypted = true`.
 - [ ] `terraform test` in `modules/compute`: the group uses exactly the subnet IDs passed in, has exactly the target group ARN passed in, uses `health_check_type = "ELB"`, and takes `min_size` and `max_size` from the inputs.
 - [ ] `terraform test` in `modules/compute`: the launch template version in the group equals the `latest_version` of the template, not `$Latest`.
-- [ ] `terraform test` in `modules/compute`: the decoded user data installs `nodejs24`, downloads `s3://<bucket>/<key>` built from the inputs, runs `/usr/bin/node-24 /opt/app/server.js` as `User=app` with `Restart=always` and the version from the input, and enables the `app` service.
+- [ ] `terraform test` in `modules/compute`: the decoded user data installs `nodejs24`, downloads `s3://<bucket>/<key>` built from the inputs, unpacks the release into `/opt/app/<app_version>` with the symlink `/opt/app/current`, runs `/usr/bin/node-24 /opt/app/current/server.js` as `User=app` with `Restart=always` and the version from the input, and enables the `app` service.
 - [ ] `terraform test` in `modules/compute`: `tag_specifications` for `instance` and `volume` carry every tag passed in.
-- [ ] `terraform test` in `modules/compute`: a single subnet fails validation (`expect_failures`).
+- [ ] `terraform test` in `modules/compute`: a single subnet in `private_subnet_ids` fails validation (`expect_failures`).
 - [ ] By reading `modules/compute/main.tf`: the group sets no `desired_capacity`, and the launch template sets no `key_name`.
 - [ ] `terraform test` in `envs/dev`: with the AMI and the bucket name from `override_data`, the group is named `devop2-dev-app`.
 - [ ] The engineer applies `envs/dev`. The group has 2 instances in service, one in each private subnet, and the target group shows 2 healthy targets.

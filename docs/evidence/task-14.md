@@ -45,25 +45,35 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## GitHub settings
 
-- [ ] **Settings**, **Environments**, `dev`: exists, no required reviewer
+- [ ] **Settings**, **Environments**, `dev`: exists, no required reviewer, deployment branches limited to `main`
 - [ ] **Settings**, **Environments**, `prod`: Required reviewers with the owner, "Prevent self-review" off, deployment branches limited to `main`
 - [ ] **Secrets and variables**, **Actions**, **Variables**: `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_DEV_ROLE_ARN`, `AWS_APPLY_PROD_ROLE_ARN`, `DEV_AUTO_APPLY` (screenshot with the ARN values cut out)
 - [ ] **Secrets**: `PLAN_ENCRYPTION_KEY` exists (GitHub never shows the value)
 
 ## Merge to main with DEV_AUTO_APPLY = true
 
-Set `DEV_AUTO_APPLY` to `true`, then merge the pull request with "Create a merge commit".
+Set `DEV_AUTO_APPLY` to `true`, then merge the pull request with "Create a merge commit". prod has not been built yet, so its state is empty.
 
 URL of the `cd.yml` run:
 
 - [ ] `apply-dev` ran in the `dev` environment (the run page shows the deployment)
 - [ ] The log of `apply-dev` ends with an "Apply complete!" line: ___
 - [ ] The log and the job summary contain no unmasked account ID
-- [ ] `plan-prod` ran with the plan role and wrote the prod plan to the job summary. "Plan:" line: ___
+- [ ] The job summary of `plan-prod` says "skipped: prod state is empty", the job is green and uploaded no artifact
+- [ ] `apply-prod` is skipped, and the run asks for no review
+
+## First prod deployment (manual run)
+
+**Actions**, `cd.yml`, **Run workflow**, branch `main`, check `create_prod`, **Run workflow**.
+
+URL of the manual run:
+
+- [ ] `plan-prod` ran with the plan role and wrote the prod plan to the job summary, a full create of prod. "Plan:" line: ___
+- [ ] The job summary contains no unmasked account ID
 
 ## Encrypted prod plan
 
-Download the artifact of `plan-prod` from the run page. GitHub delivers it as a zip; expand it and look at the file inside. The workflow encrypts with `openssl enc -aes-256-cbc -pbkdf2 -salt`, which starts the file with the 8 bytes `Salted__`.
+Download the artifact of `plan-prod` from the page of the manual run. GitHub delivers it as a zip; expand it and look at the file inside. The workflow encrypts with `openssl enc -aes-256-cbc -pbkdf2 -salt`, which starts the file with the 8 bytes `Salted__`.
 
 ```text
 > Expand-Archive -Path <downloaded zip> -DestinationPath .\plan-artifact
@@ -85,12 +95,10 @@ Download the artifact of `plan-prod` from the run page. GitHub delivers it as a 
 
 ## Merge with DEV_AUTO_APPLY = false
 
-Set `DEV_AUTO_APPLY` to `false` (or delete it), then merge a small documentation change.
+Leave prod running from the manual run. Set `DEV_AUTO_APPLY` to `false` (or delete it), then merge a small documentation change that does not touch prod.
 
 - [ ] `apply-dev` is skipped
-- [ ] Record which case happened: ___
-  - prod is deployed and the change does not touch it: `plan-prod` reports no changes, and `apply-prod` is skipped without asking for a review
-  - prod is torn down: `plan-prod` reports a full create, `apply-prod` waits for review, and the owner rejects it
+- [ ] `plan-prod` reports no changes, and `apply-prod` is skipped without asking for a review
 
 ## Teardown at the end of the session
 
