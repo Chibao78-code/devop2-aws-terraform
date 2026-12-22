@@ -1,0 +1,101 @@
+# Evidence: Task 15 - drift detection
+
+Mask the 12-digit account ID (for example `1234********`) before committing this file. CloudTrail events contain it in the `userIdentity` and resource ARNs, and the `recipientAccountId` field. Times in this file use one time zone; write it next to the first time. Scheduled runs use UTC.
+
+## Local checks
+
+Paste the Summary section of the last full run on this branch (no `-Skip*` switches). Run it again before you open the pull request.
+
+```text
+> powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1
+(paste the Summary section)
+```
+
+## Workflow on main
+
+The schedule works only after the branch is merged into `main`.
+
+- [ ] **Actions**, **Drift detection** (or the workflow name in `drift.yml`) is listed, with the schedule and **Run workflow**
+- [ ] A first manual run on `main` with dev and prod torn down: both jobs end with success and the summary "skipped: state is empty"
+
+URL of the run:
+
+## Drift drill
+
+1. Apply dev (`docs/runbook.md`, "End-of-session checklist" for the teardown later):
+
+```text
+> Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+> terraform init -backend-config=backend.hcl
+> terraform plan -out=tfplan
+(paste the "Plan:" line)
+> terraform apply tfplan
+(paste the "Apply complete!" line)
+```
+
+2. In the VPC console, change the value of the tag `Owner` on `devop2-dev-vpc` (or the change that `docs/learning/task-15.md` gives).
+
+| Event | Time |
+|---|---|
+| Tag changed in the console | |
+| Manual drift run started | |
+| Issue `Drift detected: dev` opened | |
+| Revert applied | |
+| Run with "No drift" | |
+
+3. **Actions**, drift workflow, **Run workflow** on `main`.
+
+- [ ] The dev job ends with success and reports drift; the prod job reports "skipped: state is empty"
+- [ ] Issue `Drift detected: dev` exists, and its plan shows the tag change on the VPC
+- [ ] The issue text contains no 12-digit account ID (write here only "not found")
+- [ ] A second manual run adds a comment to the same issue instead of a new issue
+
+URL of the issue:
+
+## CloudTrail: who made the change
+
+CloudTrail console, **Event history**, filter **Event name** = `CreateTags` (or the event that the learning note names), or:
+
+```text
+> aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-results 5 --query "Events[].[EventTime,EventName,Username]" --output table
+(paste the table)
+```
+
+- [ ] The event shows the user `devop2-admin` and a time that matches the table above
+- [ ] Screenshot of the event record, with the account ID masked
+
+## Revert and close
+
+Follow `docs/runbook.md`, "Handling drift (Task 15)". Revert the tag by deploying the code again:
+
+```text
+> terraform plan -out=tfplan
+(paste the "Plan:" line. Expected: 0 to add, 1 to change, 0 to destroy.)
+> terraform apply tfplan
+(paste the "Apply complete!" line)
+```
+
+- [ ] A manual drift run on `main` reports "No drift" for dev
+- [ ] The issue is closed with a comment that links the run
+
+## Destroy at the end of the session
+
+```text
+> terraform destroy
+(paste the "Destroy complete!" line)
+```
+
+- [ ] EC2 console, **Load balancers**: `devop2-dev-alb` is gone
+- [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
+- [ ] The next scheduled run shows "skipped: state is empty" for dev. URL:
+
+## Cost note
+
+A drift run creates no resource. CloudTrail Event history: no charge for 90 days of management events (to verify on https://aws.amazon.com/cloudtrail/pricing/). dev costs about 0.128 USD per hour during the drill (Task 9; `docs/cost-estimate.md`, section 1, checked 2026-12-17).
+
+## Pull request
+
+URL:
+
+- [ ] Job `checks` is green
+- [ ] The description contains `Closes #<issue>`
