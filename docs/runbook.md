@@ -43,11 +43,14 @@ Tear down in reverse order: `prod`, then `dev`. Keep `bootstrap/`, which costs a
 The state bucket cannot hold its own state before it exists, so the first apply of `bootstrap/` uses local state.
 
 1. Sign in (see above). Check that `repository_url` in `bootstrap/terraform.tfvars` is the URL of this repository.
-2. Set the alert email for this terminal only. It is never written to a file:
+2. Set the alert emails for this terminal only. They are never written to a file:
 
    ```powershell
    $env:TF_VAR_budget_email = "you@example.com"
+   $env:TF_VAR_alert_email = "you@example.com"
    ```
+
+   `TF_VAR_alert_email` receives the CloudWatch alarm notifications (Task 12). It may be the same address as the budget email.
 
 3. Apply with local state:
 
@@ -392,7 +395,7 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
    terraform destroy -var="alb_deletion_protection=false"
    ```
 
-   A destroy plan only deletes, so it would not turn the protection back on even without the override; the override keeps the configuration equal to what AWS has now, so the plan shows no difference on the load balancer before it deletes it. Expected: `Plan: 0 to add, 0 to change, 41 to destroy.` and, after `yes`, `Destroy complete! Resources: 41 destroyed.` (41 is the number of resources of a full prod deployment of Task 11).
+   A destroy plan only deletes, so it would not turn the protection back on even without the override; the override keeps the configuration equal to what AWS has now, so the plan shows no difference on the load balancer before it deletes it. Expected: `Plan: 0 to add, 0 to change, 45 to destroy.` and, after `yes`, `Destroy complete! Resources: 45 destroyed.` (45 is the number of resources of a full prod deployment since Task 12: the 41 of Task 11 plus the 4 CloudWatch alarms).
 
 5. Check that nothing of prod is left. Every command is read-only and must print nothing, except the first one, which must fail with `LoadBalancerNotFound`:
 
@@ -406,6 +409,45 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
    A deleted NAT gateway stays visible in the `deleted` state for a while; the state filter leaves it out. Or check in the consoles: **Load balancers** (EC2) shows no `devop2-prod-alb`; **NAT gateways** and **Elastic IPs** (VPC) show none with `Environment = prod` except NAT gateways in the `Deleted` state; **Instances** (EC2) shows none running with `Environment = prod`.
 
 `terraform.tfvars` keeps `alb_deletion_protection = true`, so the next deployment of prod turns the protection on again.
+
+## Alert topic and alarms (Task 12)
+
+`bootstrap/` holds the SNS topic `devop2-alerts`, its KMS key `alias/devop2-alerts` and the email subscription; each environment adds four CloudWatch alarms, `devop2-<env>-unhealthy-hosts`, `-target-5xx`, `-elb-5xx` and `-cpu-high` (`modules/monitoring/README.md` says what each one means). Every alarm emails on ALARM and on OK. The environment plans read the topic by name, so they fail with a "not found" error until `bootstrap/` has created it.
+
+### Confirm the email subscription
+
+After the first deployment of `bootstrap/` with `TF_VAR_alert_email` set, AWS Notifications sends an email with the subject "AWS Notification - Subscription Confirmation". Click **Confirm subscription**. Terraform cannot do it. Check, read-only:
+
+```powershell
+aws sns list-subscriptions --region ap-southeast-1 --query "Subscriptions[?Protocol=='email'].[Protocol,contains(SubscriptionArn, 'PendingConfirmation')]" --output table
+```
+
+The second column must be `False`. While it is `True`, no alarm email arrives. After a change of `TF_VAR_alert_email`, the new address must confirm again (whether the plan replaces the subscription or updates it in place: to verify in the plan).
+
+### Check the alarms of an environment
+
+```powershell
+aws cloudwatch describe-alarms --region ap-southeast-1 --alarm-name-prefix devop2-dev- --query "MetricAlarms[].[AlarmName,MetricName,StateValue,length(AlarmActions),length(OKActions)]" --output table
+```
+
+Four rows, each with 1 ALARM action and 1 OK action. After the instances are healthy every alarm is `OK`. Before any traffic, `INSUFFICIENT_DATA` is normal for the CPU alarm during its first 10 minutes. The CloudWatch console, alarm, tab **History**, shows `Successfully executed action arn:aws:sns:...` after a state change; an error there that mentions the encryption key means the key policy does not allow CloudWatch (ADR 0008).
+
+### Activate the cost allocation tags
+
+AWS lists a user-defined tag for activation only after it has seen the tag on a resource, up to 24 hours after the first deployment that uses it. Then, in `bootstrap/` (**changes AWS**):
+
+```powershell
+terraform plan -var="activate_cost_allocation_tags=true" -out=tfplan
+terraform apply tfplan
+```
+
+Expected plan: `Plan: 2 to add, 0 to change, 0 to destroy.` (`aws_ce_cost_allocation_tag.this["Environment"]` and `["Project"]`). If AWS does not list a tag yet, the deployment fails (exact error to verify); wait and try again. The Billing console, **Cost allocation tags**, then shows both as Active. Pass the same `-var` in every later plan of `bootstrap/`, or set `activate_cost_allocation_tags = true` in `bootstrap/terraform.tfvars`; without it the next plan removes the two resources (whether AWS then sets the tags back to Inactive: to verify).
+
+The console way is equal: Billing console, **Cost allocation tags**, **User-defined cost allocation tags**, select `Project` and `Environment`, **Activate**. Pick one way. With the console way, leave `activate_cost_allocation_tags` at `false`, so Terraform does not manage the tags.
+
+### Remove the key
+
+The key costs 1 USD per month while it exists (ADR 0008). To remove it, remove the alert resources from `bootstrap/main.tf` and deploy the change, or use the KMS console: **Customer managed keys**, `alias/devop2-alerts`, **Key actions**, **Schedule key deletion**, 7 days. The key cannot be used while it waits, so alarm emails stop. **Cancel key deletion** during the 7 days restores it.
 
 ## Handling drift (Task 15)
 
