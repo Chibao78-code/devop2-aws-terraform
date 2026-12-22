@@ -102,8 +102,27 @@ terraform init -backend-config=backend.hcl
 
 - `backend.hcl` is listed in `.gitignore`, so it is never committed. The bucket name holds no account ID, but keeping it out of the code means every branch works for every account without an edit.
 - Terraform stores the merged backend settings in `.terraform/`, so later `plan` and `apply` runs in the same folder need no extra flag. Run `init` with `-backend-config=backend.hcl` again after deleting `.terraform/` or on a new machine.
-- CI passes the same value on the command line: `terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"` (Task 13).
+- CI passes the same value on the command line: `terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"` (Task 13). The workflow reads the bucket name from the repository variable `TF_STATE_BUCKET` through an environment variable of the step; see "CI plans for pull requests (Task 13)".
 - `scripts/check.ps1` runs `terraform init -backend=false`, so it needs no `backend.hcl`.
+
+## CI plans for pull requests (Task 13)
+
+The job `plan` of `.github/workflows/ci.yml` plans dev and prod for every pull request from this repository and writes each plan to the job summary. It gets AWS credentials of the read-only role `devop2-ci-plan` through the OIDC token of the job (ADR 0005). It is skipped until both repository variables below exist.
+
+Set the variables once, after `bootstrap/` is deployed. In GitHub: **Settings**, **Secrets and variables**, **Actions**, tab **Variables**, **New repository variable**:
+
+| Name | Value |
+|---|---|
+| `TF_STATE_BUCKET` | `terraform output -raw state_bucket_name` in `bootstrap/` |
+| `AWS_PLAN_ROLE_ARN` | `terraform output -raw ci_plan_role_arn` in `bootstrap/` |
+
+Both are variables, not secrets: neither is a credential. The role ARN contains the account ID, so copy it straight from the terminal into the form, and never into a file. Both outputs of `bootstrap/` that hold an ARN are marked sensitive; `-raw` prints them anyway.
+
+If the job fails:
+
+- `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the `sub` of the token matches neither subject of the trust policy. Compare the trust policy (IAM console, role `devop2-ci-plan`, **Trust relationships**) with `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`; the owner ID and repository ID change when the repository is renamed, transferred or created again.
+- `Error acquiring the state lock` after 60 seconds: another run holds the lock of that environment, or a cancelled run left it. Wait for the other run, or remove a stale lock as described in "Verify state locking".
+- `AccessDenied` during the plan: the read is not covered by `ReadOnlyAccess`. Note the action from the error and tell the tech lead; do not widen the role by hand, because the exclusive policy resources remove any policy that is not in the code.
 
 ## Verify state locking (Task 2)
 
