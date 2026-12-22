@@ -20,7 +20,7 @@ The instances have no public IP address and no SSH key. Engineers reach them thr
 | | `min_size`, `max_size`; no `desired_capacity` | AWS starts the group at `min_size` ([CreateAutoScalingGroup](https://docs.aws.amazon.com/autoscaling/ec2/APIReference/API_CreateAutoScalingGroup.html)), and the scaling policy changes the desired capacity without a difference in the plan. A precondition requires `max_size >= 2 * min_size`, the room that the instance refresh needs |
 | | `default_instance_warmup = var.instance_warmup_seconds` (240) | One warmup for scaling and for the instance refresh, as AWS recommends ([default instance warmup](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-default-instance-warmup.html), read 2026-12-22) |
 | | `launch_template { id, version = aws_launch_template.this.latest_version }` | A version number, not `$Latest`: a new template version changes the group, which starts the instance refresh. With `$Latest` the provider starts no refresh |
-| | `instance_refresh`: `strategy = "Rolling"`, `min_healthy_percentage = 100`, `max_healthy_percentage = 200`, `instance_warmup = var.instance_warmup_seconds`, `skip_matching = false` | Launch before terminate. See "Scaling and deploys" |
+| | `instance_refresh`: `strategy = "Rolling"`, `min_healthy_percentage = var.refresh_min_healthy_percentage` (100), `max_healthy_percentage = var.refresh_max_healthy_percentage` (200), `instance_warmup = var.instance_warmup_seconds`, `skip_matching = false` | Launch before terminate. See "Scaling and deploys" |
 | | `enabled_metrics`: the 7 `Group*` metrics, `metrics_granularity = "1Minute"` | Group metrics at one-minute granularity have no charge but must be turned on ([Amazon EC2 Auto Scaling, CloudWatch metrics](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-metrics.html), read 2026-12-22) |
 | | `tag` blocks with `var.tags` and `Name`, `propagate_at_launch = false` | `default_tags` do not reach the group either. The instances get their tags once, from the launch template |
 | `aws_autoscaling_policy.this` | Name `<name_prefix>-app-requests-per-target`; `policy_type = "TargetTrackingScaling"`; predefined metric `ALBRequestCountPerTarget` with `resource_label = "<alb_arn_suffix>/<target_group_arn_suffix>"`; `target_value = var.requests_per_target`; `disable_scale_in = false`; no `estimated_instance_warmup` | The group follows the requests per instance per minute. The policy has no warmup of its own, so the default instance warmup of the group applies |
@@ -31,7 +31,7 @@ The instances have no public IP address and no SSH key. Engineers reach them thr
 
 **Deploys.** A change in `app/` gives a new version and a new artifact key (`modules/release`), so the user data changes and AWS creates a new launch template version. The group uses `latest_version`, so its `launch_template` changes, and a change of `launch_template` always starts an instance refresh; no `triggers` are needed. Terraform does not wait for the refresh to finish ([provider documentation, `aws_autoscaling_group`, `instance_refresh`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/autoscaling_group), v6.75.0, read 2026-12-22).
 
-With a minimum healthy percentage of 100, the group launches new instances before it terminates old ones; the maximum of 200 lets it launch a new instance for every old one at once. The difference between the two may be at most 100 ([How an instance refresh works](https://docs.aws.amazon.com/autoscaling/ec2/userguide/instance-refresh-overview.html), read 2026-12-22). With 2 instances:
+With a minimum healthy percentage of 100, the group launches new instances before it terminates old ones; the maximum of 200 lets it launch a new instance for every old one at once. The difference between the two may be at most 100 ([How an instance refresh works](https://docs.aws.amazon.com/autoscaling/ec2/userguide/instance-refresh-overview.html), read 2026-12-22). The environment roots keep these defaults. The inputs `refresh_min_healthy_percentage` (0 to 100) and `refresh_max_healthy_percentage` (100 to 200) exist so that the limits are validated and tested; a precondition on the group rejects a gap above 100 in the plan, before AWS would reject it during the deployment. With 2 instances:
 
 1. The group launches 2 new instances (4 in total). They boot, register in the target group and pass the health check.
 2. The group waits `instance_warmup_seconds` after each new instance is `InService`.
@@ -109,6 +109,8 @@ module "compute" {
 | `target_group_arn_suffix` | `string` | | ARN suffix of the target group, `targetgroup/<name>/<id>`, from `modules/alb`; a full ARN is rejected |
 | `requests_per_target` | `number` | | Scaling target in requests per instance per minute, a whole number of at least 1 |
 | `instance_warmup_seconds` | `number` | `240` | Default instance warmup of the group and warmup of the instance refresh, a whole number from 30 to 900 |
+| `refresh_min_healthy_percentage` | `number` | `100` | Share of the desired capacity that an instance refresh keeps in service, a whole number from 0 to 100 |
+| `refresh_max_healthy_percentage` | `number` | `200` | Share of the desired capacity that the group may reach during a refresh, a whole number from 100 to 200, at most 100 above the minimum (precondition); `max_size` must be at least this share of `min_size` |
 | `health_check_grace_period_seconds` | `number` | `300` | Whole number from 60 to 1800 |
 | `root_volume_size_gib` | `number` | `8` | Whole number from 8 to 64, and at least the root snapshot of the AMI |
 | `artifacts_bucket_name` | `string` | | S3 bucket name of the release |
@@ -170,5 +172,7 @@ The tests use `mock_provider "aws"` and need no AWS credentials. The mock gives 
 - the instance refresh: one block, `Rolling`, 100% and 200% (at most 100 apart), `skip_matching` not `true`, no extra triggers, warmup 240 seconds by default on the refresh and on the group, and both follow `instance_warmup_seconds`;
 - that another `artifact_key` gives another boot script, the change that makes a new launch template version;
 - that `max_size = 3` with `min_size = 2` fails the precondition and `6` with `3` passes; that a scaling target of 0 or 60.5, a full ARN instead of a suffix, swapped suffixes and a warmup of 29 or 901 seconds are rejected.
+
+`tests/refresh_percentages.tftest.hcl` checks the refresh percentages: 100 and 200 by default; 0 and 100 accepted; a minimum of 110 or -10, a maximum of 210 or 90, and 90 with 200 (a gap of 110, precondition) rejected.
 
 By reading `main.tf`: the group sets no `desired_capacity`, and the launch template sets no `key_name` (the test also checks `key_name == null`).

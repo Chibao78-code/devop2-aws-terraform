@@ -131,6 +131,40 @@ variable "instance_warmup_seconds" {
   }
 }
 
+variable "refresh_min_healthy_percentage" {
+  type        = number
+  description = "Percentage of the desired capacity that an instance refresh keeps in service. 100 (the default) launches new instances before it stops old ones, so a deploy loses no capacity."
+  default     = 100
+
+  # AWS accepts 0 to 100 (Amazon EC2 Auto Scaling User Guide, "Instance
+  # maintenance policies").
+  validation {
+    condition = (
+      var.refresh_min_healthy_percentage >= 0 &&
+      var.refresh_min_healthy_percentage <= 100 &&
+      floor(var.refresh_min_healthy_percentage) == var.refresh_min_healthy_percentage
+    )
+    error_message = "refresh_min_healthy_percentage must be a whole number from 0 to 100."
+  }
+}
+
+variable "refresh_max_healthy_percentage" {
+  type        = number
+  description = "Percentage of the desired capacity that the group may reach during an instance refresh. 200 (the default) gives room for a full set of new instances. At most 100 above refresh_min_healthy_percentage."
+  default     = 200
+
+  # AWS accepts 100 to 200. The gap to the minimum is checked by a
+  # precondition on the group.
+  validation {
+    condition = (
+      var.refresh_max_healthy_percentage >= 100 &&
+      var.refresh_max_healthy_percentage <= 200 &&
+      floor(var.refresh_max_healthy_percentage) == var.refresh_max_healthy_percentage
+    )
+    error_message = "refresh_max_healthy_percentage must be a whole number from 100 to 200."
+  }
+}
+
 variable "health_check_grace_period_seconds" {
   type        = number
   description = "Seconds after an instance starts before the group acts on a failed load balancer health check. It must cover the boot: dnf install, the download and the app start."

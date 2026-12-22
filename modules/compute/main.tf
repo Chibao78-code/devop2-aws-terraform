@@ -43,12 +43,13 @@ locals {
 
   instance_tags = merge(var.tags, { Name = local.name })
 
-  # Instance refresh: launch before terminate. 100% of the desired capacity
-  # stays in service, and the group may grow to 200% of it while the new
-  # instances boot and warm up. AWS allows at most 100 between the two
-  # (Amazon EC2 Auto Scaling User Guide, "How an instance refresh works").
-  refresh_min_healthy_percentage = 100
-  refresh_max_healthy_percentage = 200
+  # Instance refresh: launch before terminate. By default 100% of the
+  # desired capacity stays in service, and the group may grow to 200% of it
+  # while the new instances boot and warm up. AWS allows at most 100 between
+  # the two (Amazon EC2 Auto Scaling User Guide, "How an instance refresh
+  # works").
+  refresh_min_healthy_percentage = var.refresh_min_healthy_percentage
+  refresh_max_healthy_percentage = var.refresh_max_healthy_percentage
 
   # The label of the metric ALBRequestCountPerTarget: the final parts of the
   # load balancer ARN and the target group ARN, joined with a slash.
@@ -220,11 +221,12 @@ resource "aws_autoscaling_group" "this" {
   }
 
   lifecycle {
-    # Constants today; the check stops a later edit that AWS would reject
-    # only during the deployment.
+    # The variables check each range; this check adds the gap, so a value
+    # that AWS would reject only during the deployment stops the plan.
     precondition {
       condition = (
         local.refresh_min_healthy_percentage >= 0 &&
+        local.refresh_min_healthy_percentage <= 100 &&
         local.refresh_max_healthy_percentage <= 200 &&
         local.refresh_max_healthy_percentage - local.refresh_min_healthy_percentage <= 100 &&
         local.refresh_max_healthy_percentage >= 100
@@ -232,11 +234,12 @@ resource "aws_autoscaling_group" "this" {
       error_message = "The instance refresh needs a minimum healthy percentage of 0 to 100, a maximum of 100 to 200, and at most 100 between them."
     }
 
-    # During a deploy at the normal size, the group grows to 200% of
-    # min_size. max_size must leave room for that.
+    # During a deploy at the normal size, the group grows to
+    # refresh_max_healthy_percentage of min_size. max_size must leave room
+    # for that.
     precondition {
       condition     = var.max_size >= ceil(var.min_size * local.refresh_max_healthy_percentage / 100)
-      error_message = "max_size must be at least 200% of min_size, so an instance refresh can launch all new instances before it stops the old ones."
+      error_message = "max_size must be at least ${local.refresh_max_healthy_percentage}% of min_size, so an instance refresh can launch all new instances before it stops the old ones."
     }
   }
 }
