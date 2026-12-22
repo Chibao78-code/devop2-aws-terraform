@@ -203,6 +203,24 @@ locals {
   state_bucket_arn = "arn:${local.partition}:s3:::${module.state_bucket.id}"
   ci_state_arns    = [for key in local.ci_state_keys : "${local.state_bucket_arn}/${key}"]
   ci_lock_arns     = [for key in local.ci_state_keys : "${local.state_bucket_arn}/${key}.tflock"]
+
+  # The bootstrap state holds the alert and budget email addresses in plain
+  # text (sensitive only hides them in plan output). CI never plans or
+  # deploys bootstrap/, so every CI role gets this explicit Deny, which wins
+  # over any Allow, including ReadOnlyAccess and PowerUserAccess.
+  # s3:GetObjectVersion covers the older versions that versioning keeps.
+  deny_bootstrap_state_statement = {
+    Sid    = "DenyBootstrapState"
+    Effect = "Deny"
+    Action = [
+      "s3:GetObject",
+      "s3:GetObjectVersion",
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion",
+    ]
+    Resource = ["${local.state_bucket_arn}/bootstrap/*"]
+  }
 }
 
 # No thumbprint_list: it is optional in provider 6.75.0, and for GitHub AWS
@@ -289,6 +307,17 @@ resource "aws_iam_role_policy" "ci_plan_state" {
   })
 }
 
+# A separate policy, so terraform-state-lock keeps only Allow statements.
+resource "aws_iam_role_policy" "ci_plan_deny_bootstrap_state" {
+  name = "deny-bootstrap-state"
+  role = aws_iam_role.ci_plan.name
+
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [local.deny_bootstrap_state_statement]
+  })
+}
+
 # The role keeps only the policies named here. A policy attached by hand in
 # the console shows up in the next plan and is removed by the next
 # deployment (provider documentation, aws_iam_role_policy_attachments_exclusive
@@ -299,6 +328,9 @@ resource "aws_iam_role_policy_attachments_exclusive" "ci_plan" {
 }
 
 resource "aws_iam_role_policies_exclusive" "ci_plan" {
-  role_name    = aws_iam_role.ci_plan.name
-  policy_names = [aws_iam_role_policy.ci_plan_state.name]
+  role_name = aws_iam_role.ci_plan.name
+  policy_names = [
+    aws_iam_role_policy.ci_plan_state.name,
+    aws_iam_role_policy.ci_plan_deny_bootstrap_state.name,
+  ]
 }

@@ -175,8 +175,11 @@ run "plan_role_reads_everything_and_writes_only_lock_objects" {
   }
 
   assert {
-    condition     = aws_iam_role_policies_exclusive.ci_plan.role_name == "devop2-ci-plan" && toset(aws_iam_role_policies_exclusive.ci_plan.policy_names) == toset([aws_iam_role_policy.ci_plan_state.name])
-    error_message = "The state policy must be the only inline policy of the plan role."
+    condition = aws_iam_role_policies_exclusive.ci_plan.role_name == "devop2-ci-plan" && toset(aws_iam_role_policies_exclusive.ci_plan.policy_names) == toset([
+      aws_iam_role_policy.ci_plan_state.name,
+      aws_iam_role_policy.ci_plan_deny_bootstrap_state.name,
+    ])
+    error_message = "The state policy and the bootstrap state Deny must be the only inline policies of the plan role."
   }
 
   assert {
@@ -247,6 +250,45 @@ run "plan_role_reads_everything_and_writes_only_lock_objects" {
       flatten([s.Resource]) if contains(flatten([s.Action]), "s3:ListBucket")
     ])) == toset(["arn:aws:s3:::${output.state_bucket_name}"])
     error_message = "s3:ListBucket must cover the state bucket only."
+  }
+}
+
+# ReadOnlyAccess allows s3:Get* on every object, and the bootstrap state holds
+# the alert and budget email addresses in plain text. An explicit Deny wins
+# over every Allow, so the plan role can read neither the current object nor
+# an older version of it (s3:GetObjectVersion).
+run "plan_role_cannot_read_the_bootstrap_state" {
+  command = apply
+
+  assert {
+    condition     = aws_iam_role_policy.ci_plan_deny_bootstrap_state.role == "devop2-ci-plan" && aws_iam_role_policy.ci_plan_deny_bootstrap_state.name == "deny-bootstrap-state"
+    error_message = "The plan role must have the inline policy deny-bootstrap-state."
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.ci_plan_deny_bootstrap_state.policy).Statement) == 1
+    error_message = "deny-bootstrap-state must have exactly one statement."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.ci_plan_deny_bootstrap_state.policy).Statement :
+      s.Effect == "Deny" &&
+      toset(flatten([s.Resource])) == toset(["arn:aws:s3:::${output.state_bucket_name}/bootstrap/*"]) &&
+      contains(flatten([s.Action]), "s3:GetObject") &&
+      contains(flatten([s.Action]), "s3:GetObjectVersion")
+    ])
+    error_message = "deny-bootstrap-state must deny s3:GetObject and s3:GetObjectVersion on <state bucket>/bootstrap/*."
+  }
+
+  # The Deny names the bootstrap folder only; dev/ and prod/ stay readable.
+  assert {
+    condition = alltrue(flatten([
+      for s in jsondecode(aws_iam_role_policy.ci_plan_deny_bootstrap_state.policy).Statement : [
+        for r in flatten([s.Resource]) : !strcontains(r, "/dev/") && !strcontains(r, "/prod/")
+      ]
+    ]))
+    error_message = "deny-bootstrap-state must not cover the dev or prod state."
   }
 }
 
