@@ -1,0 +1,240 @@
+# Drift detection (Task 15).
+#
+# Once a day, and when started by hand, this workflow plans dev and prod with
+# the read-only role devop2-ci-plan and compares the code on main with the
+# resources in AWS. A difference opens the issue "Drift detected: <env>", or
+# adds a comment to it when that issue is still open. The workflow changes
+# nothing in AWS and never closes an issue; the engineer follows
+# docs/runbook.md, "Handling drift (Task 15)", and closes it by hand.
+#
+# - A scheduled run uses the latest commit on the default branch, so
+#   github.ref is refs/heads/main (GitHub docs, Events that trigger
+#   workflows, "schedule"). A job without a GitHub environment, outside a
+#   pull request, gets the OIDC subject <prefix>:ref:refs/heads/<branch>
+#   (GitHub docs, OpenID Connect reference, "Filtering for a specific
+#   branch"), so both a scheduled run and a manual run on main get
+#   <prefix>:ref:refs/heads/main, one of the two subjects that devop2-ci-plan
+#   trusts (docs/adr/0005-github-oidc-for-ci.md). A manual run on another
+#   branch is skipped by the job condition.
+# - GitHub runs schedules in UTC and may start them late when load is high.
+#   In a public repository it disables a scheduled workflow after 60 days
+#   without repository activity.
+# - A plan finds changes only on resources and attributes that Terraform
+#   manages. It also shows code on main that is not deployed yet, for example
+#   a newer Amazon Linux AMI; the runbook tells the two cases apart.
+#
+# Every action is pinned to a full commit SHA, with the release tag in a
+# comment, the same pins as ci.yml and cd.yml. Variables reach the scripts
+# through env entries, never through an expression inside a run script.
+name: Drift detection
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  # No inputs: a manual run does the same as the scheduled one. Only accounts
+  # with write access can start it.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    # Skipped, instead of failing, while a repository variable is not set,
+    # and for a manual run on another branch: the plan role trusts the
+    # subject of main only. vars and github are available in a job-level if
+    # (GitHub docs, Contexts reference, "Context availability"); an unset
+    # variable reads as an empty string.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.TF_STATE_BUCKET != '' &&
+      vars.AWS_PLAN_ROLE_ARN != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Job-level permissions replace the workflow-level ones, so contents: read
+    # is repeated. id-token: write for the OIDC token of the plan role,
+    # issues: write for the drift issue.
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [dev, prod]
+    # One group per environment: two drift runs of one environment never wait
+    # for the same state lock, and a running plan is never cancelled.
+    concurrency:
+      group: drift-${{ matrix.env }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+        working-directory: envs/${{ matrix.env }}
+    env:
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ap-southeast-1
+          mask-aws-account-id: true
+
+      # The plan prints ARNs, and every ARN holds the account ID. Registering
+      # it as a mask hides it in the log of every later step.
+      - name: Mask the account ID
+        run: |
+          account_id="$(aws sts get-caller-identity --query Account --output text)"
+          echo "::add-mask::${account_id}"
+
+      - name: terraform init
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: terraform init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
+
+      # A torn-down environment has an empty state, and a plan of it would
+      # report a full create every day. Such a run makes no plan and opens no
+      # issue, and the job ends with success.
+      - name: Check whether the environment is deployed
+        id: state
+        env:
+          ENVIRONMENT: ${{ matrix.env }}
+        run: |
+          # A missing state object makes state list fail with "No state file
+          # was found!" (Terraform v1.17.3, internal/command/state_list.go); a
+          # state without resources prints nothing. Both mean: not deployed.
+          # Any other error fails the step.
+          if resources="$(terraform state list 2> state-list.err)"; then
+            :
+          elif grep -q 'No state file was found' state-list.err; then
+            resources=""
+          else
+            cat state-list.err >&2
+            exit 1
+          fi
+
+          if [ -n "${resources}" ]; then
+            echo "deployed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "deployed=false" >> "${GITHUB_OUTPUT}"
+            printf '## Drift detection: %s\n\nskipped: %s has no state (state is empty), so there is nothing to compare. No plan, no issue.\n' "${ENVIRONMENT}" "${ENVIRONMENT}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      # -detailed-exitcode: 0 means no changes, 1 means an error, 2 means
+      # changes (Terraform docs, terraform plan). A normal plan, not
+      # -refresh-only, so it also reports code on main that is not deployed.
+      # The text goes to the log (masked) and to plan.txt; no plan file is
+      # saved and nothing is uploaded.
+      #
+      # On drift the job stays green on purpose: a difference is a finding for
+      # a person to review, and the issue of the next step is the alert. Only
+      # an error (exit code 1) makes the job red, so a red scheduled run
+      # always means the check itself is broken.
+      - name: terraform plan
+        id: plan
+        if: steps.state.outputs.deployed == 'true'
+        env:
+          ENVIRONMENT: ${{ matrix.env }}
+        run: |
+          # GitHub runs bash with -e, which stops the script at exit code 2.
+          # set +e turns that off for the plan only; the exit code of
+          # terraform, the first command of the pipe, is kept at once.
+          set +e
+          terraform plan -detailed-exitcode -no-color -input=false -lock-timeout=5m | tee plan.txt
+          exit_code="${PIPESTATUS[0]}"
+          set -e
+
+          case "${exit_code}" in
+            0)
+              echo "drift=false" >> "${GITHUB_OUTPUT}"
+              printf '## Drift detection: %s\n\nNo drift: the resources match the code on main.\n' "${ENVIRONMENT}" >> "${GITHUB_STEP_SUMMARY}"
+              ;;
+            2)
+              echo "drift=true" >> "${GITHUB_OUTPUT}"
+              ;;
+            *)
+              echo "::error::terraform plan failed in envs/${ENVIRONMENT} with exit code ${exit_code}. Read the log of this step."
+              exit "${exit_code}"
+              ;;
+          esac
+
+      # Exit code 2: open the issue "Drift detected: <env>", or comment on it
+      # when it is still open. The job token creates the issue and the
+      # comment; GH_REPO names the repository, so gh does not depend on the
+      # Git remote. The GitHub CLI is installed on the runner image (GitHub
+      # CLI 2.107.0 in actions/runner-images, Ubuntu 26.04).
+      - name: Open or update the drift issue
+        if: steps.plan.outputs.drift == 'true'
+        env:
+          ENVIRONMENT: ${{ matrix.env }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Replace every account ID before the text leaves the runner: 12
+          # digits in a row, or with a hyphen after the 4th and 8th digit, as
+          # in ci.yml.
+          sed -E 's/[0-9]{4}-?[0-9]{4}-?[0-9]{4}/************/g' plan.txt > plan-masked.txt
+
+          plan_line="$(awk '/^Plan: / { print; exit }' plan-masked.txt)"
+          if [ -z "${plan_line}" ]; then
+            plan_line="No Plan line found; read the plan below."
+          fi
+
+          # GitHub refuses an issue body or a comment longer than 65536
+          # characters ("Body is too long (maximum is 65536 characters)").
+          # The plan is cut after 60000 bytes, which is at most 60000
+          # characters, and leaves room for the text around it.
+          limit_bytes=60000
+          size_bytes="$(wc -c < plan-masked.txt)"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          {
+            printf 'The drift check found differences between the code on `main` and `envs/%s` in AWS.\n\n' "${ENVIRONMENT}"
+            printf -- '- Run: %s\n' "${run_url}"
+            printf -- '- Time (UTC): %s\n' "$(date -u '+%Y-%m-%d %H:%M')"
+            printf -- '- %s\n\n' "${plan_line}"
+            printf '<details>\n<summary>Plan of envs/%s (account ID masked)</summary>\n\n' "${ENVIRONMENT}"
+            printf '````text\n'
+            head -c "${limit_bytes}" plan-masked.txt
+            printf '\n````\n\n'
+            if [ "${size_bytes}" -gt "${limit_bytes}" ]; then
+              printf 'The plan has %s bytes and was cut after %s. The full plan is in the log of the run.\n\n' "${size_bytes}" "${limit_bytes}"
+            fi
+            printf '</details>\n\n'
+            printf 'Next steps: `docs/runbook.md`, section "Handling drift (Task 15)". Find who made the change in CloudTrail Event history, then deploy the code again or bring the change into the code with a pull request. This workflow never closes the issue: close it by hand after a run reports "No drift".\n'
+          } > issue-body.md
+
+          # The environment name goes into a jq string below. It comes from
+          # the matrix of this file; anything else stops the step.
+          case "${ENVIRONMENT}" in
+            dev|prod) ;;
+            *)
+              echo "::error::Unexpected environment name."
+              exit 1
+              ;;
+          esac
+          issue_title="Drift detected: ${ENVIRONMENT}"
+
+          # The search finds the phrase anywhere in a title, so jq keeps only
+          # the issue whose title is exactly issue_title.
+          issue_number="$(gh issue list --state open --search "\"${issue_title}\" in:title" --json number,title --jq "map(select(.title == \"${issue_title}\")) | .[0].number // empty")"
+
+          if [ -n "${issue_number}" ]; then
+            gh issue comment "${issue_number}" --body-file issue-body.md
+            printf '## Drift detection: %s\n\n%s\n\nDrift found. Comment added to the open issue #%s.\n' "${ENVIRONMENT}" "${plan_line}" "${issue_number}" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            issue_url="$(gh issue create --title "${issue_title}" --body-file issue-body.md)"
+            printf '## Drift detection: %s\n\n%s\n\nDrift found. New issue: %s\n' "${ENVIRONMENT}" "${plan_line}" "${issue_url}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
