@@ -114,7 +114,7 @@ The outputs after `max_size` are read from the resources so that root module tes
 
 ## Accepted Checkov exceptions
 
-None. `CKV_AWS_153` (tags on the group) passes because the group carries the project tags. Checkov 3.4.15 reports no check on detailed monitoring for the launch template.
+None. `CKV_AWS_153` (tags on the group) passes because the group carries the project tags. `CKV_AWS_126` (detailed monitoring) applies to `aws_instance` only: `checkov -d modules/compute -c CKV_AWS_126` with Checkov 3.4.15 evaluates no resource (2026-12-22), so the launch template needs no skip for `monitoring { enabled = false }`. If a later Checkov version starts to evaluate launch templates, the skip reason is the cost of detailed monitoring above.
 
 ## Tests
 

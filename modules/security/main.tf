@@ -19,7 +19,7 @@ resource "aws_security_group" "alb" {
 }
 
 resource "aws_security_group" "app" {
-  # checkov:skip=CKV2_AWS_5: The launch template in Task 9 uses this group. Until then nothing uses it, and the ID will reach the launch template from the output of this module into the input of another module, a link that Checkov 3.4.15 does not follow.
+  # checkov:skip=CKV2_AWS_5: The launch template in modules/compute (Task 9) uses this group. The ID reaches it from the output of this module into the input of the compute module, and Checkov 3.4.15 does not follow an ID from one module's output into another module's input, so it reports the group as unattached.
   name        = "${var.name_prefix}-app"
   description = "App instances: app port from the load balancer, HTTPS out"
   vpc_id      = var.vpc_id
