@@ -191,7 +191,7 @@ While the prod state is empty, a push to `main` makes `plan-prod` write "skipped
 - `Saved plan is stale` (or similar) in `deploy-prod`: the prod state changed after `plan-prod`. Run the workflow again to get a new plan, and review that one.
 - `bad decrypt` in `deploy-prod`: `PLAN_ENCRYPTION_KEY` changed between the two jobs, or the artifact is damaged. Run the workflow again.
 - `The repository secret PLAN_ENCRYPTION_KEY is not set` in `plan-prod`: create the secret (step 4 above).
-- `Error acquiring the state lock`: another run or a local Terraform holds the lock; see "Verify state locking".
+- `Error acquiring the state lock`: another run or a local Terraform holds the lock; see "Verify state locking". A `deploy-dev` that starts during a drift run of dev can fail with "Error acquiring the state lock": the drift plan holds the lock for the whole plan, and `deploy-dev` waits only 60 seconds (`-lock-timeout=60s`). Run the CD workflow again (**Actions**, **CD**, **Run workflow** on `main`) after the drift run has ended.
 
 ## Verify state locking (Task 2)
 
@@ -566,7 +566,7 @@ The key costs 1 USD per month while it exists (ADR 0008). To remove it, remove t
 
 ## Handling drift (Task 15)
 
-Drift is a difference between the code on `main` and the resources in AWS. `.github/workflows/drift.yml` (**Actions**, **Drift detection**) looks for it every day at 01:00 UTC and when you start it by hand. For dev and prod it runs `terraform plan -detailed-exitcode` with the read-only role `devop2-ci-plan` (ADR 0009). It changes nothing in AWS.
+Drift is a difference between the code on `main` and the resources in AWS. `.github/workflows/drift.yml` (**Actions**, **Drift detection**) looks for it every day at 01:17 UTC and when you start it by hand. For dev and prod it runs `terraform plan -detailed-exitcode` with the read-only role `devop2-ci-plan` (ADR 0009). It changes nothing in AWS.
 
 | Result of a job | Job | Job summary | Issue |
 |---|---|---|---|
@@ -577,7 +577,9 @@ Drift is a difference between the code on `main` and the resources in AWS. `.git
 
 The job stays green on drift: the issue is the alert, and a red run always means that the check itself failed.
 
-The workflow needs the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` (see "CI plans for pull requests (Task 13)"); it is skipped until both exist. GitHub runs it only from `main`: a schedule runs on the latest commit of the default branch, and **Run workflow** appears only when the workflow file is on the default branch ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule` and `workflow_dispatch`, read 2026-12-22). A schedule may start late when GitHub is busy. In a public repository GitHub disables a scheduled workflow after 60 days without repository activity; re-enable it on the workflow page (**Actions**, **Drift detection**, **Enable workflow**). GitHub sends the notification of a failed scheduled run to the user who last changed the cron line of the workflow ([GitHub docs, notifications for workflow runs](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs), read 2026-12-22).
+The workflow needs the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` (see "CI plans for pull requests (Task 13)"); it is skipped until both exist. GitHub runs it only from `main`: a schedule runs on the latest commit of the default branch, and **Run workflow** appears only when the workflow file is on the default branch ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule` and `workflow_dispatch`, read 2026-12-22). A schedule may start late when GitHub is busy. GitHub names the start of every hour as a high-load time, when scheduled runs can be delayed and, under enough load, some queued jobs are dropped; that is why the cron runs at minute 17, not at minute 0 ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule`, read 2026-12-22). A dropped run shows no failure and sends no message: it is missing from the list of runs on **Actions**, **Drift detection**, and that day has no check. If a day has no scheduled run, start one by hand. In a public repository GitHub disables a scheduled workflow after 60 days without repository activity; re-enable it on the workflow page (**Actions**, **Drift detection**, **Enable workflow**).
+
+Notifications of a scheduled workflow go to the user who created the workflow; after another user changes the cron syntax, to that user; after the workflow is disabled and enabled again, to the user who enabled it ([GitHub docs, notifications for workflow runs](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs), read 2026-12-22). They report the result of the run. A run that finds drift stays green, so drift itself sends no failure email; only a broken check, a red run, does. The alert for drift is the new issue `Drift detected: <env>`, which reaches you only through the **Watch** setting of the repository and your GitHub notification settings: check them once, so that a new issue sends you a web or email notification.
 
 To run it by hand: **Actions**, **Drift detection**, **Run workflow**, branch `main`, **Run workflow**. The run has two jobs, `drift (dev)` and `drift (prod)`.
 
@@ -599,11 +601,11 @@ CloudTrail **Event history** records the management events of the last 90 days i
 - AWS CLI (read-only). One lookup attribute per command:
 
   ```powershell
-  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=ResourceName,AttributeValue=<resource ID from the plan> --max-results 10 --query "Events[].[EventTime,EventName,Username]" --output table
-  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-results 10 --query "Events[].[EventTime,EventName,Username]" --output table
+  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=ResourceName,AttributeValue=<resource ID from the plan> --max-items 10 --query "Events[].[EventTime,EventName,Username]" --output table
+  aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-items 10 --query "Events[].[EventTime,EventName,Username]" --output table
   ```
 
-  The keys `ResourceName`, `EventName`, `Username` and the others are listed in the [AWS CLI reference of `lookup-events`](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html) (read 2026-12-22).
+  The lookup attribute keys `ResourceName`, `EventName`, `Username` and the others, and the option `--max-items`, are listed in the [AWS CLI reference of `lookup-events`](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html) (read 2026-12-22).
 
 The event name is the name of the API call. Examples: a changed or added EC2 tag is `CreateTags`, a removed one `DeleteTags`; a security group rule added or changed in the console `AuthorizeSecurityGroupIngress` or `ModifySecurityGroupRules`; a load balancer attribute `ModifyLoadBalancerAttributes`; an Auto Scaling group setting `UpdateAutoScalingGroup`. How long an event takes to appear in Event history is to verify on the first drill. The event record holds the account ID in `userIdentity`, `recipientAccountId` and the ARNs: mask it before you paste it anywhere.
 

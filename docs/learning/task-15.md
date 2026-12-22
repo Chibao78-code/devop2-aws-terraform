@@ -4,7 +4,7 @@
 
 Sau task này:
 
-- `.github/workflows/drift.yml` chạy mỗi ngày lúc 01:00 UTC (8 giờ sáng giờ Việt Nam) và khi bạn chạy tay. Với dev và prod, nó chạy `terraform plan -detailed-exitcode` bằng role chỉ đọc `devop2-ci-plan`, so code trên `main` với tài nguyên thật trên AWS.
+- `.github/workflows/drift.yml` chạy mỗi ngày lúc 01:17 UTC (8 giờ 17 sáng giờ Việt Nam) và khi bạn chạy tay. Với dev và prod, nó chạy `terraform plan -detailed-exitcode` bằng role chỉ đọc `devop2-ci-plan`, so code trên `main` với tài nguyên thật trên AWS.
 - Môi trường đã gỡ (state rỗng) thì bỏ qua: summary ghi `skipped: <env> has no state (state is empty)`, không plan, không issue.
 - Có khác biệt thì mở issue `Drift detected: <env>`, hoặc thêm comment vào issue đó nếu nó còn mở. Thân issue có link tới run, dòng `Plan:` và plan đã che account ID.
 - Workflow không bao giờ sửa AWS và không tự đóng issue. Bạn xử lý theo runbook, mục "Handling drift (Task 15)", rồi đóng issue bằng tay.
@@ -76,8 +76,10 @@ Ghi giờ của từng bước vào bảng trong `docs/evidence/task-15.md`, dù
 Console: **CloudTrail**, **Event history**, **Lookup attributes** = **Event name**, giá trị `CreateTags`. Hoặc lệnh chỉ đọc:
 
 ```powershell
-aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-results 5 --query "Events[].[EventTime,EventName,Username]" --output table
+aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-items 5 --query "Events[].[EventTime,EventName,Username]" --output table
 ```
+
+`--max-items` là tùy chọn có trong tài liệu AWS CLI của `lookup-events` (tra ngày 2026-12-22); bản trước của note này ghi `--max-results`, tên tham số của API, không có trong danh sách tùy chọn của lệnh CLI.
 
 Mong đợi: một dòng `CreateTags` với user `devop2-admin` và giờ khớp với giờ bạn sửa tag. Mở sự kiện trên console để xem tài nguyên (`vpc-...`) và tag mới trong `requestParameters`. Ghi lại sự kiện xuất hiện sau bao lâu: tài liệu CloudTrail chưa cho con số chắc chắn, nên đây là chỗ kiểm chứng. Bản ghi sự kiện chứa account ID (`userIdentity`, `recipientAccountId`, ARN): che trước khi dán vào evidence.
 
@@ -106,7 +108,7 @@ Theo runbook, mục "End-of-session checklist" (**thay đổi AWS**):
 terraform destroy
 ```
 
-Mong đợi: `Destroy complete! Resources: 43 destroyed.`. Lần chạy theo lịch kế tiếp (01:00 UTC) ghi `skipped` cho dev. Ghi URL của run đó vào evidence.
+Mong đợi: `Destroy complete! Resources: 43 destroyed.`. Lần chạy theo lịch kế tiếp (01:17 UTC) ghi `skipped` cho dev. Ghi URL của run đó vào evidence, kèm giờ bắt đầu thật của run; nếu hôm đó không có run theo lịch nào, ghi lại điều đó.
 
 ## Khái niệm chính
 
@@ -118,11 +120,13 @@ Mong đợi: `Destroy complete! Resources: 43 destroyed.`. Lần chạy theo l�
 
 **Vì sao bỏ qua state rỗng.** Cuối mỗi buổi bạn gỡ dev và prod để tiết kiệm tiền. Khi đó state rỗng, và plan nào cũng là "tạo toàn bộ môi trường": mỗi ngày sẽ có một issue báo nhầm. Job chạy `terraform state list` trước; không có resource nào (hoặc chưa có object state) thì ghi `skipped` và kết thúc xanh.
 
-**Vì sao job xanh khi có drift.** Issue mới là cảnh báo. Nếu drift làm job đỏ, mỗi lần đổi một tag sẽ gửi email "workflow failed", và một lỗi thật của chính bước kiểm (ví dụ hết quyền, state bị khóa quá 5 phút) trông y hệt một drift. Ở đây chỉ mã 1 làm job đỏ, nên job đỏ luôn nghĩa là bước kiểm hỏng.
+**Vì sao job xanh khi có drift.** Issue mới là cảnh báo. Nếu drift làm job đỏ, mỗi lần đổi một tag sẽ gửi email "workflow failed", và một lỗi thật của chính bước kiểm (ví dụ hết quyền, state bị khóa quá 5 phút) trông y hệt một drift. Ở đây chỉ lỗi của chính bước kiểm, ví dụ plan trả mã 1, mới làm job đỏ, nên job đỏ luôn nghĩa là bước kiểm hỏng.
 
 **`issues: write`.** Quyền mặc định của token trong workflow này chỉ là `contents: read`. Job thêm `id-token: write` (lấy OIDC token để vào AWS) và `issues: write` (tạo issue và comment). Token này chỉ sống trong thời gian chạy job. Không cần secret nào.
 
-**Lịch chạy của GitHub.** `cron: "0 1 * * *"` là 01:00 UTC mỗi ngày; GitHub chạy lịch theo UTC nếu không khai báo múi giờ. Lịch chạy trên commit mới nhất của default branch, nên `github.ref` là `refs/heads/main`, và OIDC token có `sub` là `<prefix>:ref:refs/heads/main`, đúng một trong hai `sub` mà role plan tin (ADR 0005). GitHub có thể chạy trễ khi tải cao. Với repo public, lịch bị tắt sau 60 ngày repo không có hoạt động; bật lại trên trang workflow. Email báo lỗi của run theo lịch gửi cho người sửa dòng cron gần nhất.
+**Lịch chạy của GitHub.** `cron: "17 1 * * *"` là 01:17 UTC mỗi ngày; GitHub chạy lịch theo UTC nếu không khai báo múi giờ. Phút 17 là có chủ đích: tài liệu GitHub ghi đầu mỗi giờ là lúc tải cao, khi đó run theo lịch có thể chạy trễ, và nếu tải đủ cao thì một số job đang xếp hàng bị bỏ (dropped); GitHub khuyên chọn một phút khác trong giờ (tài liệu "Events that trigger workflows", mục `schedule`, tra ngày 2026-12-22). Run bị bỏ không báo lỗi gì: nó chỉ không có trong danh sách run, và ngày đó không được kiểm. Thấy một ngày không có run theo lịch thì chạy tay. Lịch chạy trên commit mới nhất của default branch, nên `github.ref` là `refs/heads/main`, và OIDC token có `sub` là `<prefix>:ref:refs/heads/main`, đúng một trong hai `sub` mà role plan tin (ADR 0005). Với repo public, lịch bị tắt sau 60 ngày repo không có hoạt động; bật lại trên trang workflow.
+
+**Ai nhận thông báo.** Thông báo của workflow chạy theo lịch gửi cho người tạo workflow; nếu người khác sửa cú pháp cron thì gửi cho người đó; nếu workflow bị tắt rồi bật lại thì gửi cho người bật lại (tài liệu "Notifications for workflow runs", tra ngày 2026-12-22). Repo này chỉ có bạn, nên người nhận luôn là bạn. Nhưng run có drift vẫn xanh, nên drift không gửi email báo lỗi nào; chỉ khi bước kiểm hỏng (run đỏ) mới có. Cảnh báo drift là issue mới, và issue chỉ tới bạn qua cài đặt **Watch** của repo và cài đặt thông báo của GitHub: kiểm một lần để issue mới gửi thông báo web hoặc email.
 
 **CloudTrail Event history.** CloudTrail ghi mọi lời gọi API quản lý (tạo, sửa, xóa tài nguyên), kể cả từ console. Event history giữ 90 ngày, theo từng Region, miễn phí, không cần tạo trail. Mỗi lần tìm chỉ lọc được một thuộc tính (tên sự kiện, tên tài nguyên, user...).
 
@@ -162,7 +166,7 @@ esac
 
 - `| tee plan.txt` vừa in plan ra log (account ID đã được `::add-mask::` che), vừa ghi ra file cho bước sau.
 - `PIPESTATUS[0]` là mã thoát của lệnh đầu tiên trong ống, tức `terraform`, không phải `tee`. Dòng này phải nằm ngay sau lệnh plan, vì lệnh nào chạy sau cũng ghi đè `PIPESTATUS`.
-- `-lock-timeout=5m`: nếu một deployment đang giữ khóa state, plan chờ tối đa 5 phút rồi mới báo lỗi.
+- `-lock-timeout=5m`: nếu một deployment đang giữ khóa state, plan chờ tối đa 5 phút rồi mới báo lỗi. Chiều ngược lại: plan drift giữ khóa suốt lúc plan, còn `deploy-dev` của `cd.yml` chỉ chờ 60 giây, nên một `deploy-dev` bắt đầu giữa lúc drift chạy cho dev có thể lỗi `Error acquiring the state lock`. Khi đó chạy lại workflow CD (runbook, mục "CD deployments (Task 14)", phần "If a job fails").
 - `drift=true` là output của bước; bước issue chỉ chạy khi `steps.plan.outputs.drift == 'true'`.
 
 Bước issue:
@@ -204,7 +208,8 @@ Mọi action pin theo commit giống `ci.yml` và `cd.yml`; task này không th�
 | Bỏ `-detailed-exitcode` | 1 test fail: "the plan uses -detailed-exitcode ..." (`terraform plan needs -detailed-exitcode`) |
 | Thân issue đọc `plan.txt` thay cho `plan-masked.txt` | 2 test fail: "the issue text is built from the plan with the account ID masked ..." và "the issue body has the run link ..." |
 | Thêm `gh issue close 1` vào nhánh mã 0, và dời `set +e` xuống sau lệnh plan | 7 test fail, trong đó "no step closes, reopens or edits an issue ..." (`drift.yml:150`) và "the plan uses -detailed-exitcode ..." (`set +e` không nằm ngay trước plan) |
-| `cron: "0 2 * * *"` | 1 test fail: "the only triggers are a daily schedule at 01:00 UTC ..." |
+| `cron: "0 2 * * *"` | 1 test fail: "the only triggers are a daily schedule at 01:00 UTC ..." (ở Task 16 test này đổi thành "... at 01:17 UTC ...") |
+| Task 16: test sửa trước thành `17 1 * * *`, `drift.yml` còn `0 1 * * *` | 1 test fail: "the only triggers are a daily schedule at 01:17 UTC ..."; pass sau khi sửa `drift.yml` |
 
 **Checkov.** Quét GitHub Actions ở gốc repo (`checkov -d .github --framework github_actions --compact --quiet`): 236 passed, 0 failed, 0 skipped (trước task này 196, 0, 0). Không skip mới. Quét riêng file (`checkov -f .github/workflows/drift.yml --framework github_actions`) in 276 passed, 0 failed; con số lớn hơn lần quét cả thư mục chưa giải thích được. Bước quét này không nằm trong `scripts/check.ps1`.
 
