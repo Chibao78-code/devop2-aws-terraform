@@ -89,16 +89,30 @@ URL of the `cd.yml` run:
 
 ## First prod deployment (manual run)
 
-**Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. The workflow has no input: a manual run plans prod even when the prod state is empty. The same steps rebuild prod after a teardown.
+Two manual runs on `main` show that the result of `deploy-dev` decides whether prod is planned, and that a skipped `deploy-dev` no longer skips the prod jobs (QA finding R14-01 in `docs/qa/review-task-14.md`). In `.github/workflows/cd.yml`, the `if` of `plan-prod` starts with `!cancelled()` and needs a `deploy-dev` result of `success` or `skipped`, so a failed `deploy-dev` stops it. The `if` of `deploy-prod` starts with `!cancelled()` and checks only its direct need: `plan-prod` succeeded and its output `has_changes` is `true`.
 
-URL of the manual run:
+To start a run: **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. The workflow has no input: a manual run plans prod even when the prod state is empty. The same steps rebuild prod after a teardown.
 
-- [ ] `plan-prod` ran with the plan role and wrote the prod plan to the job summary, a full create of prod. "Plan:" line: ___
+**Run 1: deploy-dev fails.** `DEV_AUTO_APPLY` is still `true` from the previous section. In **Settings**, **Secrets and variables**, **Actions**, **Variables**, edit `AWS_APPLY_DEV_ROLE_ARN` and add `-missing` at the end of the value, so it names a role that does not exist. Start a manual run. `deploy-dev` is expected to fail at "Configure AWS credentials", before `terraform init`, so nothing changes in AWS. Prod is still empty, so a `plan-prod` that ran by mistake would plan a full create; if `deploy-prod` then asks for a review, reject it.
+
+URL of run 1:
+
+- [ ] `deploy-dev` failed, and `plan-prod` did not run (skipped, no prod plan, no artifact); `deploy-prod` is skipped and the run asks for no review
+- [ ] `AWS_APPLY_DEV_ROLE_ARN` is back to its real value (`-missing` removed)
+
+**Run 2: DEV_AUTO_APPLY off, first prod deployment.** Set `DEV_AUTO_APPLY` to `false`, or delete it, then start a manual run. This run builds prod; the next two sections use it.
+
+URL of run 2:
+
+- [ ] `DEV_AUTO_APPLY` was `false` or not set when the run started
+- [ ] `deploy-dev` is skipped
+- [ ] `plan-prod` still ran with the plan role and wrote the prod plan to the job summary, a full create of prod. "Plan:" line: ___
+- [ ] `deploy-prod` shows "Waiting for review". If it shows "Skipped" instead, stop and report: R14-01 is not fixed
 - [ ] The job summary contains no unmasked account ID
 
 ## Encrypted prod plan
 
-Download the artifact of `plan-prod` from the page of the manual run. GitHub delivers it as a zip; expand it and look at the file inside. The workflow encrypts with `openssl enc -aes-256-cbc -pbkdf2 -salt`, which starts the file with the 8 bytes `Salted__`.
+Download the artifact of `plan-prod` from the page of run 2. GitHub delivers it as a zip; expand it and look at the file inside. The workflow encrypts with `openssl enc -aes-256-cbc -pbkdf2 -salt`, which starts the file with the 8 bytes `Salted__`.
 
 ```text
 > Expand-Archive -Path <downloaded zip> -DestinationPath .\plan-artifact
@@ -120,7 +134,7 @@ Download the artifact of `plan-prod` from the page of the manual run. GitHub del
 
 ## Merge with DEV_AUTO_APPLY = false
 
-Leave prod running from the manual run. Set `DEV_AUTO_APPLY` to `false` (or delete it), then merge a small documentation change that does not touch prod.
+Leave prod running from run 2. Keep `DEV_AUTO_APPLY` at `false` (or not set), then merge a small documentation change that does not touch prod.
 
 - [ ] `deploy-dev` is skipped
 - [ ] `plan-prod` reports no changes, and `deploy-prod` is skipped without asking for a review
