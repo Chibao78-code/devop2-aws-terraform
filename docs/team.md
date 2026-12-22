@@ -67,6 +67,7 @@ Agent không nói chuyện với nhau, không nhớ gì từ lần chạy trư�
 - Tiêu chí quan trọng thì thử phá: tạm đổi phần code chính, chạy test thấy fail, rồi trả lại như cũ. Ghi kết quả vào báo cáo.
 - Không dùng thứ chạy chương trình trên máy khi test: provider `external`, provisioner `local-exec`, `null_resource` có provisioner; test JS không gọi chương trình bên ngoài.
 - PO là người học: viết hoặc cập nhật `docs/learning/task-NN.md` theo mẫu ở `docs/plan.md` mục 8, và ADR khi có quyết định thiết kế.
+- Code, comment, test, ADR, README và runbook không nhắc tới `docs/plan.md`, `docs/handoff.md` hay mã quyết định nội bộ (`D-NN`, "quyết định N"). Repo public, người đọc không thấy các file đó. Nêu thẳng lý do, hoặc trỏ tới ADR.
 - Trước khi bàn giao, `check.ps1` đầy đủ phải exit 0; dán phần Summary thật vào báo cáo.
 
 ### 5.3 Tester
