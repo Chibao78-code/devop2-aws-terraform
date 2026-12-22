@@ -70,6 +70,66 @@ variable "deletion_protection" {
   }
 }
 
+variable "health_check_interval_seconds" {
+  type        = number
+  description = "Seconds between two health checks of one target. With 2 healthy checks, a new target gets requests about 20 seconds after its app answers /health; the provider default of 30 seconds and 3 checks would take about 90."
+  default     = 10
+
+  # Range from the provider documentation of aws_lb_target_group (v6.75.0)
+  # and the Elastic Load Balancing API (CreateTargetGroup).
+  validation {
+    condition = (
+      var.health_check_interval_seconds >= 5 &&
+      var.health_check_interval_seconds <= 300 &&
+      floor(var.health_check_interval_seconds) == var.health_check_interval_seconds
+    )
+    error_message = "health_check_interval_seconds must be a whole number from 5 to 300."
+  }
+}
+
+variable "health_check_timeout_seconds" {
+  type        = number
+  description = "Seconds without an answer after which one health check counts as failed. Must be shorter than the interval. The app answers /health in milliseconds."
+  default     = 5
+
+  validation {
+    condition = (
+      var.health_check_timeout_seconds >= 2 &&
+      var.health_check_timeout_seconds <= 120 &&
+      floor(var.health_check_timeout_seconds) == var.health_check_timeout_seconds
+    )
+    error_message = "health_check_timeout_seconds must be a whole number from 2 to 120."
+  }
+
+  # One check must end before the next one starts.
+  validation {
+    condition     = var.health_check_timeout_seconds < var.health_check_interval_seconds
+    error_message = "health_check_timeout_seconds must be smaller than health_check_interval_seconds."
+  }
+}
+
+variable "healthy_threshold" {
+  type        = number
+  description = "Number of health checks in a row that must pass before an unhealthy or new target gets requests."
+  default     = 2
+
+  validation {
+    condition     = var.healthy_threshold >= 2 && var.healthy_threshold <= 10 && floor(var.healthy_threshold) == var.healthy_threshold
+    error_message = "healthy_threshold must be a whole number from 2 to 10."
+  }
+}
+
+variable "unhealthy_threshold" {
+  type        = number
+  description = "Number of health checks in a row that must fail before a target stops getting requests. The Auto Scaling Group then replaces the instance (health check type ELB)."
+  default     = 2
+
+  validation {
+    condition     = var.unhealthy_threshold >= 2 && var.unhealthy_threshold <= 10 && floor(var.unhealthy_threshold) == var.unhealthy_threshold
+    error_message = "unhealthy_threshold must be a whole number from 2 to 10."
+  }
+}
+
 variable "deregistration_delay_seconds" {
   type        = number
   description = "Seconds the load balancer keeps sending in-flight requests to a target that is being removed, before it drops the target. The provider default of 300 would hold every old instance for 5 minutes during an instance refresh (Task 10)."

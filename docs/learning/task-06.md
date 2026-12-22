@@ -125,7 +125,9 @@ Branch `task-06-load-balancer` đã có commit của agent. Push theo thứ tự
 2. Trình duyệt mở kết nối TCP 80 tới một node. SG `devop2-dev-alb` cho phép TCP 80 từ Internet (Task 5).
 3. **Listener** là tiến trình nghe trên một cổng và giao thức (ở đây HTTP:80). Listener có các rule; rule mặc định (`default_action`) ở đây là `forward` tới target group.
 4. **Target group** là danh sách đích (máy EC2) cùng cổng 3000 và một health check. ALB chọn một đích đang healthy, mở kết nối mới tới cổng 3000 (SG app chỉ nhận từ SG ALB) và chuyển request. Với ALB, cross-zone load balancing luôn bật, nên node ở AZ a cũng gửi được tới máy ở AZ b.
-5. **Health check**: cứ 30 giây ALB gọi `GET /health` trên từng đích. 3 lần liên tiếp trả 200 thì đích healthy; 3 lần liên tiếp lỗi thì unhealthy và không nhận request nữa. Ở Task 9, ASG dùng kết quả này (`health_check_type = "ELB"`) để thay máy hỏng.
+5. **Health check**: cứ 10 giây ALB gọi `GET /health` trên từng đích. 2 lần liên tiếp trả 200 thì đích healthy; 2 lần liên tiếp lỗi (hoặc quá 5 giây không trả lời) thì unhealthy và không nhận request nữa. Ở Task 9, ASG dùng kết quả này (`health_check_type = "ELB"`) để thay máy hỏng.
+
+   Lúc làm Task 6, module để mặc định của provider (30 giây, timeout 6 giây, 3 lần healthy, 3 lần unhealthy), nghĩa là khoảng 90 giây mới đổi trạng thái. Task 9 đặt rõ 4 giá trị trên qua biến `health_check_interval_seconds`, `health_check_timeout_seconds`, `healthy_threshold`, `unhealthy_threshold`, để máy mới nhận request sau khoảng 20 giây và deploy ở Task 10 nhanh hơn. Tài liệu AWS ghi mặc định của API khác mặc định của provider (timeout 5 giây, 5 lần healthy, 2 lần unhealthy, [Health checks for ALB target groups](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)); vì giờ code đặt rõ cả 4 giá trị, chỗ khác nhau này không còn ảnh hưởng (QA Task 6, R6-04).
 
 **Vì sao target group rỗng thì ALB trả 503.** ALB vẫn nhận kết nối và chạy listener, nhưng không có đích nào để forward. ALB tự trả `503 Service Temporarily Unavailable`, request không đi xa hơn ALB. Nếu đích có nhưng tất cả đều unhealthy, ALB vẫn thử gửi tới mọi đích (fail open), nên lỗi lúc đó thường là 502 hoặc 504 chứ không phải 503.
 
@@ -158,7 +160,7 @@ Các check pass mà không cần skip: `CKV_AWS_131` (drop header), `CKV_AWS_328
 
 - `aws_lb.this` đặt `internal = false` và `load_balancer_type = "application"` dù đó là mặc định, để người đọc và test thấy rõ ý định.
 - `subnets = var.subnet_ids` nhận list ID public subnet; provider lưu dạng set (không thứ tự), nên test so sánh bằng `toset(...)`.
-- `aws_lb_target_group.app` có `health_check` với `port = "traffic-port"`: health check dùng cùng cổng với traffic (3000). Interval, timeout và ngưỡng để mặc định.
+- `aws_lb_target_group.app` có `health_check` với `port = "traffic-port"`: health check dùng cùng cổng với traffic (3000). Từ Task 9, interval (10 giây), timeout (5 giây) và 2 ngưỡng (2 và 2) lấy từ biến có validation theo giới hạn của provider: interval 5–300, timeout 2–120 và nhỏ hơn interval, ngưỡng 2–10.
 - `aws_lb_listener.http` có `load_balancer_arn = aws_lb.this.arn` và một `default_action` kiểu `forward`. Provider kiểm tra hai giá trị này phải là ARN thật.
 - Mỗi skip Checkov là một dòng `# checkov:skip=<ID>: <lý do>` đầu resource.
 

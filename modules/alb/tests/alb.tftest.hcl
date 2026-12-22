@@ -97,6 +97,19 @@ run "target_group" {
     error_message = "The health check must use HTTP, path /health, the traffic port and matcher 200."
   }
 
+  # Shorter than the provider defaults (30 s, 6 s, 3 and 3), so a new
+  # instance gets requests about 20 seconds after its app answers, and a
+  # broken one stops getting them about 20 seconds after it fails.
+  assert {
+    condition = (
+      aws_lb_target_group.app.health_check[0].interval == 10 &&
+      aws_lb_target_group.app.health_check[0].timeout == 5 &&
+      aws_lb_target_group.app.health_check[0].healthy_threshold == 2 &&
+      aws_lb_target_group.app.health_check[0].unhealthy_threshold == 2
+    )
+    error_message = "The health check must default to a 10-second interval, a 5-second timeout and thresholds of 2 healthy and 2 unhealthy checks."
+  }
+
   assert {
     condition     = aws_lb_target_group.app.name == "devop2-test-app" && aws_lb_target_group.app.tags["Name"] == "devop2-test-app"
     error_message = "The target group must be named <name_prefix>-app, also in its Name tag."
@@ -337,4 +350,161 @@ run "rejects_negative_deregistration_delay" {
   }
 
   expect_failures = [var.deregistration_delay_seconds]
+}
+
+run "custom_health_check" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 30
+    health_check_timeout_seconds  = 6
+    healthy_threshold             = 3
+    unhealthy_threshold           = 4
+  }
+
+  assert {
+    condition = (
+      aws_lb_target_group.app.health_check[0].interval == 30 &&
+      aws_lb_target_group.app.health_check[0].timeout == 6 &&
+      aws_lb_target_group.app.health_check[0].healthy_threshold == 3 &&
+      aws_lb_target_group.app.health_check[0].unhealthy_threshold == 4
+    )
+    error_message = "The health check must follow the four health check inputs."
+  }
+}
+
+# The ends of the ranges that the provider documents (v6.75.0): interval
+# 5-300, timeout 2-120, thresholds 2-10.
+run "accepts_health_check_range_ends" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 300
+    health_check_timeout_seconds  = 120
+    healthy_threshold             = 10
+    unhealthy_threshold           = 10
+  }
+
+  assert {
+    condition     = aws_lb_target_group.app.health_check[0].interval == 300 && aws_lb_target_group.app.health_check[0].timeout == 120
+    error_message = "An interval of 300 and a timeout of 120 must be accepted."
+  }
+}
+
+run "accepts_shortest_health_check" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 5
+    health_check_timeout_seconds  = 2
+  }
+
+  assert {
+    condition     = aws_lb_target_group.app.health_check[0].interval == 5 && aws_lb_target_group.app.health_check[0].timeout == 2
+    error_message = "An interval of 5 and a timeout of 2 must be accepted."
+  }
+}
+
+run "rejects_health_check_interval_below_5" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 4
+    health_check_timeout_seconds  = 2
+  }
+
+  expect_failures = [var.health_check_interval_seconds]
+}
+
+run "rejects_health_check_interval_above_300" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 301
+  }
+
+  expect_failures = [var.health_check_interval_seconds]
+}
+
+run "rejects_fractional_health_check_interval" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 10.5
+  }
+
+  expect_failures = [var.health_check_interval_seconds]
+}
+
+run "rejects_health_check_timeout_below_2" {
+  command = plan
+
+  variables {
+    health_check_timeout_seconds = 1
+  }
+
+  expect_failures = [var.health_check_timeout_seconds]
+}
+
+run "rejects_health_check_timeout_above_120" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 300
+    health_check_timeout_seconds  = 121
+  }
+
+  expect_failures = [var.health_check_timeout_seconds]
+}
+
+# One check must end before the next one starts.
+run "rejects_health_check_timeout_equal_to_interval" {
+  command = plan
+
+  variables {
+    health_check_interval_seconds = 10
+    health_check_timeout_seconds  = 10
+  }
+
+  expect_failures = [var.health_check_timeout_seconds]
+}
+
+run "rejects_healthy_threshold_of_1" {
+  command = plan
+
+  variables {
+    healthy_threshold = 1
+  }
+
+  expect_failures = [var.healthy_threshold]
+}
+
+run "rejects_healthy_threshold_above_10" {
+  command = plan
+
+  variables {
+    healthy_threshold = 11
+  }
+
+  expect_failures = [var.healthy_threshold]
+}
+
+run "rejects_unhealthy_threshold_of_1" {
+  command = plan
+
+  variables {
+    unhealthy_threshold = 1
+  }
+
+  expect_failures = [var.unhealthy_threshold]
+}
+
+run "rejects_unhealthy_threshold_above_10" {
+  command = plan
+
+  variables {
+    unhealthy_threshold = 11
+  }
+
+  expect_failures = [var.unhealthy_threshold]
 }

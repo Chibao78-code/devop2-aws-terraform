@@ -43,14 +43,19 @@ resource "aws_lb_target_group" "app" {
 
   deregistration_delay = var.deregistration_delay_seconds
 
-  # Interval, timeout and thresholds keep the provider defaults (30 seconds,
-  # 6 seconds, 3 healthy and 3 unhealthy checks). Task 10 may shorten them.
+  # Set explicitly instead of the provider defaults (30 seconds, 6 seconds,
+  # 3 healthy and 3 unhealthy checks), so that new instances get requests
+  # sooner during a deployment and a failed one leaves sooner.
   health_check {
-    enabled  = true
-    protocol = "HTTP"
-    path     = "/health"
-    port     = "traffic-port"
-    matcher  = "200"
+    enabled             = true
+    protocol            = "HTTP"
+    path                = "/health"
+    port                = "traffic-port"
+    matcher             = "200"
+    interval            = var.health_check_interval_seconds
+    timeout             = var.health_check_timeout_seconds
+    healthy_threshold   = var.healthy_threshold
+    unhealthy_threshold = var.unhealthy_threshold
   }
 
   tags = {
