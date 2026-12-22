@@ -1,0 +1,14 @@
+{
+  "name": "devop2-app",
+  "version": "1.0.0",
+  "description": "Small Node.js web app behind the load balancer. No dependencies.",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
