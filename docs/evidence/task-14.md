@@ -35,13 +35,38 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 - [ ] `devop2-workload-boundary` exists as a customer managed policy
 - [ ] `devop2-ci-apply-dev`, **Trust relationships**: one subject, `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:environment:dev`, with `StringEquals`
 - [ ] `devop2-ci-apply-prod`, **Trust relationships**: one subject, `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:environment:prod`, with `StringEquals`
-- [ ] Each apply role has `PowerUserAccess` and the inline IAM policy, nothing else
+- [ ] Each apply role has `PowerUserAccess` as its only managed policy, and only the inline policies that `bootstrap/` defines
 
 ```text
 > aws iam get-role --role-name devop2-ci-apply-dev --query "Role.AssumeRolePolicyDocument.Statement[].Condition" --output json
 > aws iam get-role --role-name devop2-ci-apply-prod --query "Role.AssumeRolePolicyDocument.Statement[].Condition" --output json
 (paste both outputs)
 ```
+
+## Deployment roles and bootstrap resources (policy simulation)
+
+The deployment roles must not change the bootstrap resources (bucket settings of the state and artifacts buckets, the alerts KMS key and topic `devop2-alerts`, the SSM parameter, the budget, the OIDC provider and the roles `devop2-ci-*`), but must still write releases under `app/<env>/*`. The policy simulator shows both without changing anything.
+
+All commands below are read-only. `$roleArn` holds the account ID, so do not paste the variable or the full command line unmasked. The `--query` selects only the resource ARNs, which contain the bucket names but no account ID, and the decisions. Run them in `bootstrap/` after the apply above, because `terraform output` reads the bootstrap state.
+
+```text
+> $roleArn = aws iam get-role --role-name devop2-ci-apply-prod --query "Role.Arn" --output text
+> $stateBucket = terraform output -raw state_bucket_name
+> $artifactsBucket = aws ssm get-parameter --region ap-southeast-1 --name /devop2/artifacts-bucket-name --query "Parameter.Value" --output text
+
+> aws iam simulate-principal-policy --policy-source-arn $roleArn --action-names s3:PutBucketPolicy --resource-arns "arn:aws:s3:::$stateBucket" "arn:aws:s3:::$artifactsBucket" --query "EvaluationResults[].ResourceSpecificResults[].[EvalResourceName,EvalResourceDecision]" --output table
+(paste the table)
+
+> aws iam simulate-principal-policy --policy-source-arn $roleArn --action-names s3:PutObject --resource-arns "arn:aws:s3:::$artifactsBucket/app/prod/app-test.zip" --query "EvaluationResults[].ResourceSpecificResults[].[EvalResourceName,EvalResourceDecision]" --output table
+(paste the table)
+```
+
+- [ ] `s3:PutBucketPolicy` on the state bucket: `explicitDeny`
+- [ ] `s3:PutBucketPolicy` on the artifacts bucket: `explicitDeny`
+- [ ] `s3:PutObject` under `app/prod/` of the artifacts bucket: `allowed`
+- [ ] The pasted output contains no unmasked account ID
+
+The simulator evaluates the identity policies of the role only; the object does not need to exist ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/iam/simulate-principal-policy.html)).
 
 ## GitHub settings
 
@@ -56,15 +81,15 @@ Set `DEV_AUTO_APPLY` to `true`, then merge the pull request with "Create a merge
 
 URL of the `cd.yml` run:
 
-- [ ] `apply-dev` ran in the `dev` environment (the run page shows the deployment)
-- [ ] The log of `apply-dev` ends with an "Apply complete!" line: ___
+- [ ] `deploy-dev` ran in the `dev` environment (the run page shows the deployment)
+- [ ] The log of `deploy-dev` ends with an "Apply complete!" line: ___
 - [ ] The log and the job summary contain no unmasked account ID
 - [ ] The job summary of `plan-prod` says "skipped: prod state is empty", the job is green and uploaded no artifact
-- [ ] `apply-prod` is skipped, and the run asks for no review
+- [ ] `deploy-prod` is skipped, and the run asks for no review
 
 ## First prod deployment (manual run)
 
-**Actions**, `cd.yml`, **Run workflow**, branch `main`, check `create_prod`, **Run workflow**.
+**Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. The workflow has no input: a manual run plans prod even when the prod state is empty. The same steps rebuild prod after a teardown.
 
 URL of the manual run:
 
@@ -87,9 +112,9 @@ Download the artifact of `plan-prod` from the page of the manual run. GitHub del
 - [ ] Delete the `plan-artifact` folder and the downloaded zip after the check
 - [ ] The artifact shows a retention of 1 day on the run page
 
-## Approval of apply-prod
+## Approval of deploy-prod
 
-- [ ] Screenshot: `apply-prod` shows "Waiting for review" before the approval
+- [ ] Screenshot: `deploy-prod` shows "Waiting for review" before the approval
 - [ ] After **Review deployments**, **Approve and deploy**, the job log shows the download, the decryption and `terraform apply` of the saved `tfplan`, with no `terraform plan` step in this job
 - [ ] The "Apply complete!" numbers equal the "Plan:" line of `plan-prod`: ___
 
@@ -97,8 +122,8 @@ Download the artifact of `plan-prod` from the page of the manual run. GitHub del
 
 Leave prod running from the manual run. Set `DEV_AUTO_APPLY` to `false` (or delete it), then merge a small documentation change that does not touch prod.
 
-- [ ] `apply-dev` is skipped
-- [ ] `plan-prod` reports no changes, and `apply-prod` is skipped without asking for a review
+- [ ] `deploy-dev` is skipped
+- [ ] `plan-prod` reports no changes, and `deploy-prod` is skipped without asking for a review
 
 ## Teardown at the end of the session
 

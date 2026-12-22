@@ -177,9 +177,9 @@ $tasks = @(
         Title  = 'CD with production approval'
         Goal   = 'A merge to main deploys dev automatically; prod applies exactly the plan that was approved.'
         Criteria = @(
-            'apply-dev runs on push to main in the dev environment',
+            'deploy-dev runs on push to main in the dev environment',
             'The prod plan is encrypted before it is uploaded as an artifact',
-            'apply-prod waits for a required reviewer and applies the saved plan',
+            'deploy-prod waits for a required reviewer and runs the saved plan',
             'Apply roles trust only their own environment sub claim',
             'ADR 0006 records the apply role permissions'
         )
