@@ -1,5 +1,5 @@
 # Checks that the dev root packages the real app/ folder and uploads it to the
-# bucket named in the SSM parameter that bootstrap/ creates (decision D-02).
+# bucket named in the SSM parameter that bootstrap/ creates.
 # The AWS provider is mocked and override_data replaces the parameter, so no
 # credentials are needed. The archive provider runs for real and writes the
 # zip into envs/dev/build/ (ignored by Git).

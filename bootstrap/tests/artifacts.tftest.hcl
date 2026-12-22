@@ -1,6 +1,6 @@
 # The artifacts bucket and the SSM parameter that tells the environments its
-# name (Task 7, decision D-02). The AWS provider is mocked; the random provider
-# runs for real.
+# name (Task 7). The AWS provider is mocked; the random provider runs for
+# real.
 
 mock_provider "aws" {}
 

@@ -4,7 +4,7 @@
 
 Sau task này dự án có:
 
-- Một app Node.js 24 nhỏ trong `app/`, không dependency, có 26 test. App trả `GET /health` (cho health check của ALB), `GET /` (instance ID, AZ và version), 404 cho đường khác, và tắt êm khi nhận SIGTERM.
+- Một app Node.js 24 nhỏ trong `app/`, không dependency. App trả `GET /health` (cho health check của ALB), `GET /` (instance ID, AZ và version), 404 cho đường khác, và tắt êm khi nhận SIGTERM.
 - Module `modules/release`: nén `app/` (trừ `app/test/`) thành zip, đặt tên theo hash nội dung, upload lên S3 với key `app/<env>/app-<version>.zip`.
 - `bootstrap/` có thêm bucket `devop2-artifacts-<hex>` (cùng hậu tố với state bucket) và SSM parameter `/devop2/artifacts-bucket-name` chứa tên bucket.
 - `envs/dev` đọc parameter đó và gọi module `release`.
@@ -22,8 +22,8 @@ Task này chưa có máy chạy app (Task 9). Nó chuẩn bị cho vấn đề 1
 | `app/src/handler.js` | Định tuyến và trả JSON |
 | `app/src/server.js` | Tạo HTTP server (`keepAliveTimeout` 65000, `headersTimeout` 66000), hàm `shutdown` |
 | `app/src/log.js` | Log JSON một dòng ra stdout |
-| `app/test/*.test.js`, `app/test/fake-imds.js` | 26 test; IMDS giả chạy trên `127.0.0.1` cổng ngẫu nhiên |
-| `modules/release/*` | Module release, README, 11 run test, 3 thư mục fixture |
+| `app/test/*.test.js`, `app/test/fake-imds.js` | Test của app (số test ở cuối mục này); IMDS giả chạy trên `127.0.0.1` cổng ngẫu nhiên |
+| `modules/release/*` | Module release, README, test (11 run lúc đầu), fixture |
 | `bootstrap/main.tf`, `outputs.tf`, `tests/artifacts.tftest.hcl` | Artifacts bucket, SSM parameter, output `artifacts_bucket_name`, test |
 | `envs/dev/main.tf`, `outputs.tf`, `terraform.tf`, `.terraform.lock.hcl` | `data "aws_ssm_parameter"`, `module "release"`, output `app_version` và `artifact_key`, provider `hashicorp/archive ~> 2.0` (khóa 2.8.1 cho `windows_amd64` và `linux_amd64`) |
 | `envs/dev/tests/release_wiring.tftest.hcl` | Test nối module release với `override_data` cho SSM parameter |
@@ -31,6 +31,10 @@ Task này chưa có máy chạy app (Task 9). Nó chuẩn bị cho vấn đề 1
 | `docs/adr/0007-checkov-exceptions.md` | Dòng mới cho `CKV2_AWS_34` |
 
 Sửa từ QA Task 6 (commit `88927cc`): `deletion_protection` và `alb_deletion_protection` chặn `null` (R6-01), module `alb` có output `vpc_id` và test root so với VPC của dev (R6-02), lý do `CKV2_AWS_5` ghi đúng hành vi (R6-03), README của `alb` liệt kê file test QA (R6-05).
+
+**Số test theo thời gian.** Lúc dev bàn giao Task 7: `node --test` có 26 test, `modules/release` có 11 run. QA Task 7 thêm 15 test app (`app/test/qa-edge-cases.test.js`) và 5 run (`modules/release/tests/release_edge_cases.tftest.hcl`), thành 41 và 16. Đầu Task 8, dev sửa các phát hiện của QA Task 7 trên branch `task-08-app-iam`: thêm 3 test IMDS (R7-01), 5 test dừng app (R7-06) và 8 run cho danh sách loại trừ của release (R7-02), thành 49 test app và 24 run. Vì vậy, trên branch Task 8 trở đi, `node --test` in `pass 49`, và version của app khác `6ec71de93b7b` (code app đổi); dùng số trong learning note của task đang làm.
+
+**Sửa ở đầu Task 8 (R7-02).** Release không còn lấy mọi file ngoài `test/`. Biến `excludes` của `modules/release` có mặc định `test/**`, `node_modules/**`, `**/.*`, `**/.*/**`, `**/*.log`: bỏ test, thư viện cài bằng `npm install`, mọi file hoặc thư mục bắt đầu bằng dấu chấm (`.env`, `.git`) và file log. Cùng một danh sách lọc cả version lẫn zip. Version vẫn tính trên file có trong thư mục lúc plan, không phải file Git theo dõi, nên trước khi plan nên chạy `git status app` và thấy rỗng.
 
 ## Bạn cần làm
 
@@ -139,7 +143,7 @@ $env:APP_VERSION = "local-test"
 node server.js
 ```
 
-`node --test` mong đợi `pass 26`, `fail 0`. Khi chạy `node server.js`, máy bạn không có IMDS, nên app chờ tối đa khoảng 2 giây rồi in một dòng log JSON có `"event":"started"`, `"port":3000`, `"instanceId":"unknown"` và `metadataError`. App vẫn chạy bình thường.
+`node --test` mong đợi `fail 0` (trên branch Task 7 là `pass 41` khi có test của QA; từ branch Task 8 là `pass 49`). Khi chạy `node server.js`, máy bạn không có IMDS, nên app chờ tối đa khoảng 2 giây rồi in một dòng log JSON có `"event":"started"`, `"port":3000`, `"instanceId":"unknown"` và `metadataError`. App vẫn chạy bình thường.
 
 Mở cửa sổ PowerShell thứ hai:
 
@@ -169,9 +173,9 @@ Branch `task-07-app-release` đã có commit của agent. Push theo thứ tự �
 
 **IMDSv2.** Mỗi máy EC2 có dịch vụ metadata ở `169.254.169.254`. IMDSv2 bắt buộc lấy token trước: `PUT /latest/api/token` kèm header `X-aws-ec2-metadata-token-ttl-seconds`, rồi mỗi lần đọc gửi header `X-aws-ec2-metadata-token`. Kẻ tấn công lợi dụng lỗi SSRF (bắt server gửi GET tới địa chỉ do họ chọn) khó lấy được token, vì cần PUT với header riêng. Task 9 sẽ bắt buộc IMDSv2 ở launch template. App đọc metadata một lần lúc khởi động, có hạn chót 2 giây; lỗi thì trả `"unknown"`, để `/health` không bao giờ phụ thuộc metadata.
 
-**Keep-alive và lỗi 502.** ALB giữ kết nối tới app để dùng lại, và đóng kết nối rảnh sau 60 giây. Nếu app đóng kết nối rảnh sớm hơn (mặc định của Node.js là 5 giây), có lúc ALB gửi request đúng lúc app vừa đóng, và khách nhận 502. App đặt `keepAliveTimeout` 65 giây, lâu hơn ALB, nên phía đóng luôn là ALB. `headersTimeout` (66 giây) lớn hơn `keepAliveTimeout` theo quyết định D-06.
+**Keep-alive và lỗi 502.** ALB giữ kết nối tới app để dùng lại, và đóng kết nối rảnh sau 60 giây. Nếu app đóng kết nối rảnh sớm hơn (mặc định của Node.js là 5 giây), có lúc ALB gửi request đúng lúc app vừa đóng, và khách nhận 502. App đặt `keepAliveTimeout` 65 giây, lâu hơn ALB, nên phía đóng luôn là ALB. `headersTimeout` (66 giây) lớn hơn `keepAliveTimeout`, để giới hạn thời gian nhận header không bao giờ cắt kết nối sớm hơn keep-alive.
 
-**Tắt êm (graceful shutdown).** Khi systemd dừng hoặc khởi động lại service, nó gửi SIGTERM. App gọi `server.close()`: ngừng nhận kết nối mới và đóng kết nối rảnh. Request đang chạy được trả lời xong, kèm `Connection: close` để kết nối đó cũng đóng. Server đóng hẳn thì app thoát. Sau 10 giây mà còn kết nối thì app đóng hết (`closeAllConnections`) và thoát. Kết hợp với deregistration delay 30 giây của ALB (Task 6), máy cũ được rút ra mà không cắt request nào.
+**Tắt êm (graceful shutdown).** Khi systemd dừng hoặc khởi động lại service, nó gửi SIGTERM. App gọi `server.close()`: ngừng nhận kết nối mới và đóng kết nối rảnh. Request đang chạy được trả lời xong, kèm `Connection: close` để kết nối đó cũng đóng. Server đóng hẳn thì app thoát. Sau 10 giây mà còn kết nối thì app đóng hết (`closeAllConnections`) và thoát. Từ Task 8 (R7-06) còn một hẹn giờ dự phòng ở `app/src/stop.js`: 15 giây sau SIGTERM mà shutdown vẫn chưa xong thì app đóng hết kết nối lần nữa và thoát, trước hạn 90 giây mà systemd chờ rồi mới giết tiến trình. Kết hợp với deregistration delay 30 giây của ALB (Task 6), máy cũ được rút ra mà không cắt request nào.
 
 ## Giải thích code
 
@@ -181,7 +185,7 @@ Branch `task-07-app-release` đã có commit của agent. Push theo thứ tự �
 - `shutdown()` đặt cờ `closing`, gọi `server.close()` và `server.closeIdleConnections()`, hẹn giờ hạn chót, và trả về cùng một Promise nếu gọi nhiều lần.
 - Thử phá cho thấy vì sao cần `Connection: close`: tắt dòng đặt header đó thì kết nối keep-alive của request đang chạy vẫn mở, server không đóng được, và shutdown chỉ xong khi hết hạn chót (`forced: true` sau 5 giây trong test).
 
-`app/src/imds.js`: một `AbortController` cho cả 3 request (PUT token, 2 GET), nên tổng thời gian không quá `timeoutMs`. Mỗi request dùng `agent: false` để không giữ kết nối tới IMDS. Câu trả lời dài quá 1024 byte bị bỏ.
+`app/src/imds.js`: một `AbortController` cho cả 3 request (PUT token, 2 GET), nên tổng thời gian không quá `timeoutMs`. Mỗi request dùng `agent: false` để không giữ kết nối tới IMDS. Câu trả lời dài quá 1024 byte hoặc rỗng cho ra `"unknown"` (từ Task 8, R7-01; trước đó câu trả lời quá dài cho ra chuỗi rỗng).
 
 `app/test/fake-imds.js`: IMDS giả chỉ trả token cho `PUT /latest/api/token` có header TTL hợp lệ, và trả 401 cho request metadata thiếu token, giống IMDSv2 khi bắt buộc token. App bỏ qua bước token thì test fail.
 
@@ -191,7 +195,7 @@ Branch `task-07-app-release` đã có commit của agent. Push theo thứ tự �
 
 - `local.files = sort([for f in fileset(var.source_dir, "**") : f if !startswith(f, "test/")])`. `fileset` trả đường dẫn tương đối với dấu `/` trên mọi hệ điều hành.
 - `local.version = substr(sha256(join("\n", [for f in local.files : "${f}:${filesha256(...)}"])), 0, 12)`.
-- `data "archive_file"` dùng `excludes = ["test/**"]`, cùng điều kiện với `local.files`. Test so sánh fixture `app_a` và `app_b` (chỉ khác trong `test/`): cùng version và cùng SHA-256 của zip, nên zip không chứa `test/`.
+- `data "archive_file"` dùng `excludes` cùng điều kiện với `local.files` (từ Task 8: chính danh sách file bị loại, xem R7-02 ở trên). Test so sánh fixture `app_a` và `app_b` (chỉ khác trong `test/`): cùng version và cùng SHA-256 của zip, nên zip không chứa `test/`.
 - `aws_s3_object.app` có `lifecycle { create_before_destroy = true }`: object mới được upload trước khi object cũ bị xóa.
 
 `modules/release/tests/release.tftest.hcl`: mock provider AWS, nhưng provider `archive` chạy thật và ghi zip vào `modules/release/tests/build/`. Run `version_formula` tự tính lại version từ 3 file của fixture, nên đổi công thức là test fail. Run `no_etag_and_no_source_hash` dùng `command = apply` và `mock_resource` đặt `etag = "mock-etag-not-configured"`: nếu module tự đặt `etag`, giá trị đó thắng giá trị mock và assert fail.

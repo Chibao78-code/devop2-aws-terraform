@@ -20,8 +20,9 @@ module "artifacts_bucket" {
   name = "devop2-artifacts-${random_id.suffix.hex}"
 }
 
-# The environments find the artifacts bucket by this name (decision D-02), so
-# neither the bucket name nor the account ID goes into terraform.tfvars.
+# The environments find the artifacts bucket by this name, so neither the
+# bucket name nor the account ID (part of every ARN) goes into
+# terraform.tfvars in a public repository.
 resource "aws_ssm_parameter" "artifacts_bucket_name" {
   # checkov:skip=CKV2_AWS_34: The value is a bucket name, not a secret. A SecureString would hide it in every plan and add a KMS decrypt to every read; access to the bucket is controlled by IAM and the bucket policy, not by keeping its name secret.
   name        = "/devop2/artifacts-bucket-name"
@@ -36,7 +37,7 @@ resource "aws_ssm_parameter" "artifacts_bucket_name" {
 
 resource "aws_budgets_budget" "monthly" {
   # devop2-<env>-<component>, with bootstrap as the environment
-  # (docs/conventions.md, "Naming"; decision D-11, QA finding R2-02).
+  # (docs/conventions.md, "Naming"; QA finding R2-02).
   name         = "devop2-bootstrap-monthly-budget"
   budget_type  = "COST"
   limit_amount = var.monthly_budget_usd

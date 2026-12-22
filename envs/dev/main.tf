@@ -38,8 +38,9 @@ module "alb" {
 }
 
 # The artifacts bucket is created by bootstrap/, which writes its name into
-# this parameter (decision D-02). insecure_value keeps the name readable in
-# the plan; value is always marked sensitive.
+# this parameter, so the bucket name never goes into terraform.tfvars.
+# insecure_value keeps the name readable in the plan; value is always marked
+# sensitive.
 data "aws_ssm_parameter" "artifacts_bucket" {
   name = "/devop2/artifacts-bucket-name"
 }
