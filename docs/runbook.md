@@ -2,6 +2,8 @@
 
 Operational procedures for this repository. A section marked "(Task NN)" is written when that task is done.
 
+Output of AWS CLI commands and of a `terraform plan` on your machine can contain the 12-digit account ID, for example inside ARNs. CI masks it; on your machine, mask it yourself before you paste any output into evidence, an issue or a chat.
+
 ## Sign in to AWS from the command line
 
 The project uses temporary credentials from `aws login` (AWS CLI 2.32.0 or later). No long-lived access keys are created.
@@ -310,7 +312,7 @@ Goal: the site keeps answering from the other instance, and the group replaces t
      aws autoscaling terminate-instance-in-auto-scaling-group --instance-id <instance-id> --no-should-decrement-desired-capacity --region ap-southeast-1
      ```
 
-     `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html), read 2026-12-22). This is a planned removal through the Auto Scaling API.
+     `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html), read 2026-12-22). This is a planned removal through the Auto Scaling API. The output can hold the ARN of the group, which contains the account ID: mask it before you paste it.
 
    - **Method B, EC2 console** (**changes AWS**): **Instances**, select the instance, **Instance state**, **Terminate (delete) instance**. The group sees the instance go away and launches a replacement with the same desired capacity. This is a crash from the point of view of the group and the load balancer.
 
@@ -775,5 +777,7 @@ A cancelled deletion leaves the key in the state `Disabled`, so it must be enabl
 aws kms cancel-key-deletion --key-id $keyId --region ap-southeast-1
 aws kms enable-key --key-id $keyId --region ap-southeast-1
 ```
+
+`cancel-key-deletion` prints the key ARN, which contains the account ID: do not paste it.
 
 In the console: **Key actions**, **Cancel key deletion**, then enable the key (the exact console labels are to verify). Afterwards `describe-key` shows `Enabled`. Run the alarm drill of "Alert topic and alarms (Task 12)" once to prove that the alarm emails arrive again.
