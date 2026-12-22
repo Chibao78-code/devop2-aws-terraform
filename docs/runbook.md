@@ -432,6 +432,33 @@ aws cloudwatch describe-alarms --region ap-southeast-1 --alarm-name-prefix devop
 
 Four rows, each with 1 ALARM action and 1 OK action. After the instances are healthy every alarm is `OK`. Before any traffic, `INSUFFICIENT_DATA` is normal for the CPU alarm during its first 10 minutes. The CloudWatch console, alarm, tab **History**, shows `Successfully executed action arn:aws:sns:...` after a state change; an error there that mentions the encryption key means the key policy does not allow CloudWatch (ADR 0008).
 
+Every deployment that creates the alarms sends up to four OK emails, one per alarm that leaves `INSUFFICIENT_DATA`: OK actions run on a change into OK from any other state ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), `OKActions`). They report no incident. An OK email that ends an incident follows an ALARM email of the same alarm, and its previous state (`OldStateValue` in the notification) is `ALARM`, not `INSUFFICIENT_DATA`.
+
+### Alarm drill: stop the app on one instance
+
+Run it on `envs/dev` only when `devop2-dev-unhealthy-hosts` is `OK` and the OK emails of the deployment have arrived. The steps with explanations are in `docs/learning/task-12.md`, step 3.
+
+The group uses the ELB health check and replaces a failed instance. A deregistered target no longer counts in `UnHealthyHostCount` ([ALB metrics](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html)), so if the group removes the instance before the alarm has seen two unhealthy periods of 60 seconds, the alarm may never fire. Suspend the `ReplaceUnhealthy` process for the drill: the group still marks the instance unhealthy but does not replace it ([how suspended processes affect other processes](https://docs.aws.amazon.com/autoscaling/ec2/userguide/understand-how-suspending-processes-affects-other-processes.html)).
+
+1. **changes AWS**: suspend the replacement, then check (read-only) that the second command prints `ReplaceUnhealthy`:
+
+   ```powershell
+   aws autoscaling suspend-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
+   aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
+   ```
+
+2. In a Session Manager session on one instance: `sudo systemctl stop app`. Expected: the target turns `unhealthy` after about 20 seconds, and the ALARM email of `devop2-dev-unhealthy-hosts` arrives after 2 to 3 minutes. If none arrives within 5 minutes, record the alarm **History** and `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --region ap-southeast-1 --max-items 5`.
+3. After the ALARM email: `sudo systemctl start app` in the same session. Expected: the target turns `healthy` after about 20 seconds, and the OK email of the same alarm arrives 1 to 2 minutes later.
+4. **changes AWS**: resume the replacement right after the OK email. The `describe-auto-scaling-groups` command of step 1 then prints nothing:
+
+   ```powershell
+   aws autoscaling resume-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
+   ```
+
+   The group may now replace the drill instance, because it marked the instance unhealthy while the process was suspended. That is expected and sends no new ALARM email. Never leave the process suspended: a really failed instance would not be replaced.
+
+Flags from the AWS CLI reference ([suspend-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/suspend-processes.html), [resume-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/resume-processes.html)), read 2026-12-22.
+
 ### Activate the cost allocation tags
 
 AWS lists a user-defined tag for activation only after it has seen the tag on a resource, up to 24 hours after the first deployment that uses it. Then, in `bootstrap/` (**changes AWS**):
