@@ -166,7 +166,7 @@ esac
 
 - `| tee plan.txt` vừa in plan ra log (account ID đã được `::add-mask::` che), vừa ghi ra file cho bước sau.
 - `PIPESTATUS[0]` là mã thoát của lệnh đầu tiên trong ống, tức `terraform`, không phải `tee`. Dòng này phải nằm ngay sau lệnh plan, vì lệnh nào chạy sau cũng ghi đè `PIPESTATUS`.
-- `-lock-timeout=5m`: nếu một deployment đang giữ khóa state, plan chờ tối đa 5 phút rồi mới báo lỗi. Chiều ngược lại: plan drift giữ khóa suốt lúc plan, còn `deploy-dev` của `cd.yml` chỉ chờ 60 giây, nên một `deploy-dev` bắt đầu giữa lúc drift chạy cho dev có thể lỗi `Error acquiring the state lock`. Khi đó chạy lại workflow CD (runbook, mục "CD deployments (Task 14)", phần "If a job fails").
+- `-lock-timeout=5m`: nếu một deployment đang giữ khóa state, plan chờ tối đa 5 phút rồi mới báo lỗi. Chiều ngược lại: plan drift giữ khóa suốt lúc plan, còn `deploy-dev` của `cd.yml` chỉ chờ 60 giây, nên một `deploy-dev` bắt đầu giữa lúc drift chạy cho dev có thể lỗi `Error acquiring the state lock`. Khi đó mở run CD bị lỗi và chọn **Re-run failed jobs**, không bấm **Run workflow** mới, vì run tay sẽ plan cả prod khi state prod rỗng (runbook, mục "CD deployments (Task 14)", phần "If a job fails").
 - `drift=true` là output của bước; bước issue chỉ chạy khi `steps.plan.outputs.drift == 'true'`.
 
 Bước issue:
