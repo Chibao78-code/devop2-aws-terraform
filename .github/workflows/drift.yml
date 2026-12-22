@@ -228,9 +228,11 @@ jobs:
           esac
           issue_title="Drift detected: ${ENVIRONMENT}"
 
-          # The search finds the phrase anywhere in a title, so jq keeps only
-          # the issue whose title is exactly issue_title.
-          issue_number="$(gh issue list --state open --search "\"${issue_title}\" in:title" --json number,title --jq "map(select(.title == \"${issue_title}\")) | .[0].number // empty")"
+          # List the open issues instead of searching: the search index can
+          # lag behind a new issue, so a second run soon after the first would
+          # open a duplicate. jq keeps only the issue whose title is exactly
+          # issue_title.
+          issue_number="$(gh issue list --state open --limit 1000 --json number,title --jq "map(select(.title == \"${issue_title}\")) | .[0].number // empty")"
 
           if [ -n "${issue_number}" ]; then
             gh issue comment "${issue_number}" --body-file issue-body.md

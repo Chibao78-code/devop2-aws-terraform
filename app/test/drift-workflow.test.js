@@ -449,7 +449,10 @@ test('an open issue with exactly the title "Drift detected: <env>" gets a commen
   const list = all.find((l) => l.includes('gh issue list'));
   assert.ok(list, 'gh issue list finds the open issue');
   assert.match(list, /--state open/);
-  assert.match(list, /--search "\\"\$\{issue_title\}\\" in:title"/, 'search for the exact phrase in the title');
+  // A plain list reads the issues directly. The search index can lag behind a
+  // new issue, so a second run soon after the first could open a duplicate.
+  assert.doesNotMatch(list, /--search/, 'list the open issues, do not search');
+  assert.match(list, /--limit 1000/, 'read enough open issues to find the title');
   assert.match(list, /--json number,title/);
   assert.match(list, /--jq "map\(select\(\.title == \\"\$\{issue_title\}\\"\)\) \| \.\[0\]\.number \/\/ empty"/,
     'the search also finds longer titles, so jq keeps only the exact title');

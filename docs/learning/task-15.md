@@ -170,7 +170,7 @@ Bước issue:
 ```bash
 sed -E 's/[0-9]{4}-?[0-9]{4}-?[0-9]{4}/************/g' plan.txt > plan-masked.txt
 ...
-issue_number="$(gh issue list --state open --search "\"${issue_title}\" in:title" \
+issue_number="$(gh issue list --state open --limit 1000 \
   --json number,title --jq "map(select(.title == \"${issue_title}\")) | .[0].number // empty")"
 if [ -n "${issue_number}" ]; then
   gh issue comment "${issue_number}" --body-file issue-body.md
@@ -182,7 +182,7 @@ fi
 (Trong file, lệnh `gh issue list` nằm trên một dòng; ở đây ngắt dòng cho dễ đọc.)
 
 - `sed` che account ID giống hệt `ci.yml`: 12 chữ số liền, hoặc dạng `1234-5678-9012` của console. Sau dòng này, script chỉ đọc `plan-masked.txt`.
-- Tìm kiếm của GitHub (`--search`) khớp cụm từ ở bất kỳ đâu trong tiêu đề, nên issue `Drift detected: dev (old)` cũng khớp. `--jq` lọc lại, chỉ giữ issue có tiêu đề đúng bằng `Drift detected: dev`. `.[0].number // empty` trả rỗng khi không có issue nào.
+- `gh issue list` đọc thẳng danh sách issue đang mở (tối đa 1000), không dùng tìm kiếm (`--search`). Chỉ mục tìm kiếm của GitHub có thể cập nhật chậm hơn lúc issue được tạo, nên nếu tìm kiếm, lần chạy thứ hai ngay sau lần đầu có thể mở issue trùng. `--jq` chỉ giữ issue có tiêu đề đúng bằng `Drift detected: dev`, nên `Drift detected: dev (old)` không khớp. `.[0].number // empty` trả rỗng khi không có issue nào.
 - Trước đó script kiểm `ENVIRONMENT` chỉ là `dev` hoặc `prod`, vì giá trị này nằm trong chuỗi jq.
 - Thân issue: link tới run (`${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`), giờ UTC, dòng `Plan:`, plan trong khối `<details>` (gập lại), và hướng dẫn trỏ tới runbook. Plan bị cắt sau 60000 byte: GitHub từ chối thân issue hay comment dài quá 65536 ký tự (thông báo lỗi của API: "Body is too long (maximum is 65536 characters)"; tài liệu REST không ghi con số này).
 - `GH_TOKEN: ${{ github.token }}` và `GH_REPO: ${{ github.repository }}` đi qua `env`, không nằm trong script. GitHub CLI có sẵn trên runner (GitHub CLI 2.107.0 trong danh sách phần mềm của image Ubuntu 26.04, repo `actions/runner-images`, tra ngày 2026-12-22).
