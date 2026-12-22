@@ -91,3 +91,20 @@ resource "aws_iam_instance_profile" "this" {
     Name = local.name
   }
 }
+
+# The two resources below make the lists above exclusive: the role keeps only
+# the managed policies and inline policies named here. A policy that someone
+# attaches by hand in the console shows up in the next plan as a change of
+# these resources, and the next deployment removes it again. Removing these
+# resources from the code stops that control but detaches nothing (provider
+# documentation, aws_iam_role_policy_attachments_exclusive and
+# aws_iam_role_policies_exclusive, v6.75.0).
+resource "aws_iam_role_policy_attachments_exclusive" "this" {
+  role_name   = aws_iam_role.this.name
+  policy_arns = [aws_iam_role_policy_attachment.ssm.policy_arn]
+}
+
+resource "aws_iam_role_policies_exclusive" "this" {
+  role_name    = aws_iam_role.this.name
+  policy_names = [aws_iam_role_policy.artifacts.name]
+}

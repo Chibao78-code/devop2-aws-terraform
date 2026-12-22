@@ -9,8 +9,19 @@ IAM role and instance profile for the app instances. An instance with the instan
 | `aws_iam_role_policy_attachment.ssm` | `arn:<partition>:iam::aws:policy/AmazonSSMManagedInstanceCore` | Lets the SSM Agent register the instance and open Session Manager sessions ([AWS managed policy reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html), ARN checked 2026-12-22) |
 | `aws_iam_role_policy.artifacts` | Inline policy `read-app-releases` with one statement: `Allow`, action `s3:GetObject`, resource `arn:<partition>:s3:::<artifacts_bucket_name>/app/<environment>/*` | The release keys are `app/<environment>/app-<version>.zip` (`modules/release`). The only wildcard is the last character |
 | `aws_iam_instance_profile.this` | Name `<name_prefix>-app`, with the role | The launch template refers to the instance profile, not to the role (Task 9) |
+| `aws_iam_role_policy_attachments_exclusive.this` | `role_name` of the role; `policy_arns` = the ARN of `aws_iam_role_policy_attachment.ssm` | The role keeps exactly this list of managed policies (see "Policies attached by hand") |
+| `aws_iam_role_policies_exclusive.this` | `role_name` of the role; `policy_names` = the name of `aws_iam_role_policy.artifacts` | The role keeps exactly this list of inline policies |
 
 Both policies are written with `jsonencode()`, so the tests read them as objects.
+
+## Policies attached by hand
+
+The two `*_exclusive` resources make Terraform the only owner of the policy lists of the role. When someone attaches another managed policy or adds an inline policy in the console:
+
+- the next `terraform plan` shows an update of `aws_iam_role_policy_attachments_exclusive.this` or `aws_iam_role_policies_exclusive.this`, with the extra policy in the diff, so a drift check sees it;
+- the next deployment removes the extra policy from the role.
+
+Removing these resources from the code only stops this control: the provider detaches nothing when they are deleted ([`aws_iam_role_policy_attachments_exclusive`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policy_attachments_exclusive), [`aws_iam_role_policies_exclusive`](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/iam_role_policies_exclusive), provider documentation v6.75.0, read 2026-12-22). A policy attached by hand stays on the role until the next deployment, so the control does not prevent the change; it reports and reverts it.
 
 ## Permissions that the role does not have, and what follows
 
@@ -43,7 +54,7 @@ Task 14 creates a permissions boundary and passes its ARN in `permissions_bounda
 | `name_prefix` | `string` | | Prefix of the role and instance profile names. 1 to 60 characters from letters, digits and `+ = , . @ _ -`, so that `<name_prefix>-app` fits the 64-character limit of IAM role names |
 | `environment` | `string` | | `dev` or `prod`. The role reads only `app/<environment>/*` |
 | `artifacts_bucket_name` | `string` | | Name of the artifacts bucket. Must be an S3 bucket name, so no wildcard or slash can widen the policy |
-| `permissions_boundary_arn` | `string` | `null` | ARN of an IAM managed policy (`arn:<partition>:iam::<account or aws>:policy/<name>`) used as the permissions boundary, or `null` |
+| `permissions_boundary_arn` | `string` | `null` | ARN of one IAM managed policy (`arn:<partition>:iam::<account or aws>:policy/<optional path/><name>`) used as the permissions boundary, or `null`. Wildcards such as `policy/*` are rejected |
 
 ## Outputs
 
@@ -74,11 +85,14 @@ The tests use `mock_provider "aws"` with `partition = "aws"` and need no AWS cre
 
 - the role name and the trust policy: one statement, `Allow`, `sts:AssumeRole`, the principal `{"Service": "ec2.amazonaws.com"}` and no other key such as `Condition` or `NotPrincipal`;
 - the ARN of the managed policy and that it is attached to the role;
+- that the exclusive lists hold exactly `AmazonSSMManagedInstanceCore` and `read-app-releases`, for the app role;
 - the inline policy: one statement, `Allow`, the single action `s3:GetObject`, the single resource `arn:aws:s3:::<bucket>/app/dev/*`, and `app/prod/*` for `environment = "prod"`;
 - that no action or principal has a wildcard, and that the resource has one wildcard, at the end after `/app/dev/`;
 - no permissions boundary by default, and the given ARN when it is set;
 - the instance profile name and its role, and the outputs;
 - that the ARNs follow the partition of the provider (`aws-cn` with `override_data`);
-- that an unknown environment, an invalid bucket name or one with a path, a prefix of 61 characters or with a space, an empty prefix, and a boundary that is not a policy ARN are rejected, and that a prefix of 60 characters is accepted.
+- that an unknown environment, an invalid bucket name or one with a path, a prefix of 61 characters or with a space, an empty prefix, and a boundary that is not a policy ARN or holds a wildcard are rejected, and that a prefix of 60 characters and a boundary under a policy path are accepted.
 
-The module has one `aws_iam_role_policy_attachment` and one `aws_iam_role_policy`, so a test cannot count attached policies beyond these resources. A policy that someone attaches by hand in the console is a separate object that `terraform plan` does not report; the IAM console check in the evidence file covers it.
+`tests/app_iam_edge_cases.tftest.hcl` (written by QA, `docs/qa/review-task-08.md`, section 5.2) adds edge cases: the trailing slash of the prefix and the single wildcard for prod, the instance profile name limit, environment and bucket name forms, and boundary ARNs in another partition or with a short account ID.
+
+A test cannot see policies that someone attaches outside Terraform. The exclusive resources make the next plan show them (see "Policies attached by hand"), and the IAM console check in the evidence file covers the state right after the deployment.

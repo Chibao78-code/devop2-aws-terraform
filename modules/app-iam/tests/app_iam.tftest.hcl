@@ -64,6 +64,43 @@ run "ssm_managed_policy" {
   }
 }
 
+# The role keeps only the managed policies listed in the module. A policy
+# attached by hand is removed at the next deployment, and the plan shows it.
+run "exclusive_managed_policies" {
+  command = plan
+
+  assert {
+    condition     = aws_iam_role_policy_attachments_exclusive.this.role_name == aws_iam_role.this.name
+    error_message = "The exclusive list of managed policies must belong to the app role."
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role_policy_attachments_exclusive.this.policy_arns) == 1 &&
+      contains(aws_iam_role_policy_attachments_exclusive.this.policy_arns, "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore")
+    )
+    error_message = "The exclusive list of managed policies must hold AmazonSSMManagedInstanceCore and nothing else."
+  }
+}
+
+# Same for inline policies: only read-app-releases stays on the role.
+run "exclusive_inline_policies" {
+  command = plan
+
+  assert {
+    condition     = aws_iam_role_policies_exclusive.this.role_name == aws_iam_role.this.name
+    error_message = "The exclusive list of inline policies must belong to the app role."
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role_policies_exclusive.this.policy_names) == 1 &&
+      contains(aws_iam_role_policies_exclusive.this.policy_names, "read-app-releases")
+    )
+    error_message = "The exclusive list of inline policies must hold read-app-releases and nothing else."
+  }
+}
+
 run "artifacts_inline_policy_dev" {
   command = plan
 
@@ -317,4 +354,40 @@ run "rejects_boundary_that_is_a_role_arn" {
   }
 
   expect_failures = [var.permissions_boundary_arn]
+}
+
+# A boundary is one managed policy, so a wildcard in its name is a mistake
+# (docs/qa/review-task-08.md, R8-06).
+run "rejects_boundary_with_a_wildcard" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/*"
+  }
+
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+run "rejects_boundary_with_a_wildcard_inside_the_name" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/devop2-*-boundary"
+  }
+
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+# Managed policies may live under a path, for example /devop2/.
+run "accepts_boundary_with_a_path" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/devop2/devop2-workload-boundary"
+  }
+
+  assert {
+    condition     = aws_iam_role.this.permissions_boundary == "arn:aws:iam::111122223333:policy/devop2/devop2-workload-boundary"
+    error_message = "A boundary ARN with a policy path must be accepted."
+  }
 }

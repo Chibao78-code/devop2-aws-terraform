@@ -42,8 +42,12 @@ variable "permissions_boundary_arn" {
   description = "ARN of a managed policy to set as the permissions boundary of the role, or null for no boundary. The role then has only the permissions that both its policies and the boundary allow."
   default     = null
 
+  # The name and the optional path may hold only the characters that IAM
+  # allows in policy names and paths (letters, digits and + = , . @ _ -), so
+  # an ARN with a wildcard such as policy/* is rejected here
+  # (IAM API reference, CreatePolicy, PolicyName and Path).
   validation {
-    condition     = var.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/.+$", var.permissions_boundary_arn))
-    error_message = "permissions_boundary_arn must be null or the ARN of an IAM managed policy (arn:<partition>:iam::<account>:policy/<name>)."
+    condition     = var.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::([0-9]{12}|aws):policy/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be null or the ARN of one IAM managed policy (arn:<partition>:iam::<account>:policy/<optional path/><name>), without wildcards."
   }
 }

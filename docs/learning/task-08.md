@@ -18,6 +18,8 @@ Task này chưa có máy nào dùng role (Task 9). Nó giải quyết vấn đ�
 | `modules/app-iam/outputs.tf` | `role_name`, `role_arn`, `instance_profile_name`, `instance_profile_arn`, và `artifacts_read_arn` cho test của root |
 | `modules/app-iam/versions.tf`, `README.md` | Ràng buộc phiên bản; mô tả, input, output, quyền không cấp và hệ quả |
 | `modules/app-iam/tests/app_iam.tftest.hcl` | 19 run với mock provider |
+| `modules/app-iam/tests/app_iam_edge_cases.tftest.hcl` (QA viết) | 11 run trường hợp biên, nên `terraform test` trong `modules/app-iam` ra `30 passed` trên branch Task 8. Branch Task 9 thêm 5 run vào `app_iam.tftest.hcl` (danh sách policy độc quyền, boundary có `*`), tổng `35 passed` |
+| `app/test/qa-task08-edge-cases.test.js` (QA viết) | 6 test; cả app có `tests 55`, `pass 55` khi chạy `node --test` |
 | `envs/dev/main.tf`, `outputs.tf` | `module "app_iam"`, 2 output mới |
 | `envs/dev/tests/app_iam_wiring.tftest.hcl` | 2 run kiểm root truyền đúng bucket, prefix và môi trường |
 | `envs/dev/tests/*.tftest.hcl` (4 file có sẵn) | Thêm `mock_data "aws_partition"`, vì provider từ chối ARN có partition ngẫu nhiên của mock |
