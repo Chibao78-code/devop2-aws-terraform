@@ -392,7 +392,7 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
    terraform destroy -var="alb_deletion_protection=false"
    ```
 
-   Without the override, Terraform would read `true` from `terraform.tfvars` and plan to turn protection back on before it deletes the load balancer. Expected: `Plan: 0 to add, 0 to change, 41 to destroy.` and, after `yes`, `Destroy complete! Resources: 41 destroyed.` (41 is the number of resources of a full prod deployment of Task 11).
+   A destroy plan only deletes, so it would not turn the protection back on even without the override; the override keeps the configuration equal to what AWS has now, so the plan shows no difference on the load balancer before it deletes it. Expected: `Plan: 0 to add, 0 to change, 41 to destroy.` and, after `yes`, `Destroy complete! Resources: 41 destroyed.` (41 is the number of resources of a full prod deployment of Task 11).
 
 5. Check that nothing of prod is left. Every command is read-only and must print nothing, except the first one, which must fail with `LoadBalancerNotFound`:
 
