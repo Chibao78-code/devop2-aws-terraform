@@ -131,7 +131,7 @@ If the job fails:
 | Job | Role | GitHub environment | Runs when |
 |---|---|---|---|
 | `deploy-dev` | `devop2-ci-apply-dev` | `dev` | `DEV_AUTO_APPLY` is `true` |
-| `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped; makes no plan while the prod state is empty, unless a manual run sets `create_prod` |
+| `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped; after a push it makes no plan while the prod state is empty, a manual run always plans |
 | `deploy-prod` | `devop2-ci-apply-prod` | `prod` (Required reviewers) | `plan-prod` found changes, and a reviewer approved |
 
 Every job is skipped until its repository variables exist, and on any branch other than `main`.
@@ -180,12 +180,13 @@ If several merges arrive while a deployment waits, approve only the newest run a
 
 ### Build prod for the first time, or again after a teardown
 
-While the prod state is empty, `plan-prod` writes "skipped: prod state is empty" and nothing waits for a review. To build prod: **Actions**, **CD**, **Run workflow**, branch `main`, check `create_prod`, **Run workflow**. `plan-prod` then plans a full create of prod, and `deploy-prod` waits for your approval as above. Tear prod down by hand with "Tear down prod (Task 11)"; CI never destroys an environment.
+While the prod state is empty, a push to `main` makes `plan-prod` write "skipped: prod state is empty", and nothing waits for a review. To build prod: **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. The manual run has no inputs; starting it is the request to plan prod, even from an empty state. `plan-prod` then plans a full create of prod, and `deploy-prod` waits for your approval as above. Tear prod down by hand with "Tear down prod (Task 11)"; CI never destroys an environment.
 
 ### If a job fails
 
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity` in `deploy-dev` or `deploy-prod`: the job did not run in the GitHub environment of the same name, or the environment does not allow the branch. Check the environment name in the job and the deployment branch rule.
 - `AccessDenied` for an `iam:` action during a deployment: the action is missing from the inline policy `manage-workload-roles` (ADR 0006). Note the action and tell the tech lead; the fix is a change in `bootstrap/`, never a wider policy by hand.
+- `AccessDenied` with `explicit deny` on a bootstrap resource (the state or artifacts bucket settings, the alert key or topic, `/devop2/artifacts-bucket-name`, the budget, a `devop2-ci-*` role or the OIDC provider): the inline policy `protect-bootstrap` blocked it on purpose. An environment must not change bootstrap resources; move the change into `bootstrap/` and deploy it by hand.
 - `Saved plan is stale` (or similar) in `deploy-prod`: the prod state changed after `plan-prod`. Run the workflow again to get a new plan, and review that one.
 - `bad decrypt` in `deploy-prod`: `PLAN_ENCRYPTION_KEY` changed between the two jobs, or the artifact is damaged. Run the workflow again.
 - `The repository secret PLAN_ENCRYPTION_KEY is not set` in `plan-prod`: create the secret (step 4 above).

@@ -7,6 +7,7 @@ Sau task này:
 - `bootstrap/` có **permissions boundary** `devop2-workload-boundary` và hai role triển khai cho CI: **`devop2-ci-apply-dev`** và **`devop2-ci-apply-prod`**.
 - Mỗi role chỉ tin đúng một `sub`: `<prefix>:environment:dev` hoặc `<prefix>:environment:prod`. Job phải chạy trong GitHub environment cùng tên mới lấy được role.
 - Role triển khai có `PowerUserAccess`, cộng quyền IAM chỉ cho tên `devop2-<env>-*`. Role mới tạo ra bắt buộc mang boundary, nên CI không tự nâng quyền được.
+- Role triển khai có thêm inline policy **`protect-bootstrap`**: chỉ gồm `Deny`, chặn mọi thay đổi lên tài nguyên của bootstrap (cài đặt của 2 bucket, key KMS và topic cảnh báo, SSM parameter, budget, các role `devop2-ci-*`, OIDC provider).
 - `envs/dev` và `envs/prod` tìm boundary theo tên và gắn nó vào role của app (`module.app_iam`).
 - `.github/workflows/cd.yml` mới, có 3 job:
   - `deploy-dev`: tự deploy dev sau mỗi lần merge, chỉ khi biến `DEV_AUTO_APPLY` là `true`;
@@ -20,16 +21,16 @@ Task này giải quyết vấn đề 8 trong `README.md`: mọi thay đổi tớ
 
 | File | Dùng để |
 |---|---|
-| `bootstrap/main.tf` | Mục "CI deployments (Task 14)": `aws_iam_policy.workload_boundary`, `aws_iam_role.ci_apply` (`for_each` theo dev, prod), `PowerUserAccess`, inline policy `manage-workload-roles` và `terraform-state`, hai resource exclusive |
+| `bootstrap/main.tf` | Mục "CI deployments (Task 14)": `aws_iam_policy.workload_boundary`, `aws_iam_role.ci_apply` (`for_each` theo dev, prod), `PowerUserAccess`, inline policy `manage-workload-roles`, `terraform-state` và `protect-bootstrap`, hai resource exclusive |
 | `bootstrap/outputs.tf` | `ci_apply_dev_role_arn`, `ci_apply_prod_role_arn`, `workload_boundary_policy_arn` (sensitive), `workload_boundary_policy_name` |
-| `bootstrap/tests/ci_apply.tftest.hcl` | 10 run: nội dung boundary, trust policy, prod không nhận `sub` của dev, điều kiện boundary, Deny gỡ boundary, `PassRole` chỉ cho EC2, tiền tố tên, quyền state, output |
+| `bootstrap/tests/ci_apply.tftest.hcl` | 15 run: nội dung boundary, trust policy, prod không nhận `sub` của dev, điều kiện boundary, Deny gỡ boundary, `PassRole` chỉ cho EC2, tiền tố tên, quyền state, 5 run cho `protect-bootstrap`, output |
 | `modules/app-iam/outputs.tf`, `README.md`, `tests/app_iam.tftest.hcl` | Output mới `permissions_boundary_arn`, đọc từ role |
 | `envs/dev/main.tf`, `envs/prod/main.tf` | `data "aws_iam_policy" "workload_boundary"` và `permissions_boundary_arn` của `module "app_iam"` (hai file giống hệt nhau) |
 | `envs/dev/tests/*.tftest.hcl`, `envs/prod/tests/*.tftest.hcl` | `override_data` cho boundary trong mọi file test; run mới `boundary_follows_the_policy_found_by_name` |
 | `.github/workflows/cd.yml` | Workflow CD |
 | `app/test/cd-workflow.test.js` | 16 test đọc `cd.yml` như văn bản |
 | `docs/adr/0006-ci-apply-roles-and-plan-encryption.md` | Quyết định |
-| `docs/adr/0007-checkov-exceptions.md` | 4 skip mới (mục "Checkov" bên dưới) |
+| `docs/adr/0007-checkov-exceptions.md` | 3 skip mới (mục "Checkov" bên dưới) |
 | `docs/runbook.md` | Mục mới "CD deployments (Task 14)" |
 
 Sửa từ QA Task 13 (commit ghi `task 13`):
@@ -41,7 +42,7 @@ Sửa từ QA Task 13 (commit ghi `task 13`):
 | R13-04 | Comment trong `ci.yml` và ADR 0005: `github.actor` là người kích hoạt run, không phải người mở PR |
 | R13-06 | `docs/runbook.md`, mục "Backend configuration file": bỏ `${{ }}` nằm thẳng trong lệnh |
 
-Kết quả test trên máy: `bootstrap` ra `Success! 77 passed, 0 failed.` (66 sau QA Task 13, cộng 1 run của R13-05 và 10 run của Task 14); `envs/dev` 26 passed (25 + 1); `envs/prod` 12 passed; `modules/app-iam` 38 passed; `node --test` 101 passed (84 + 1 + 16).
+Kết quả test trên máy: `bootstrap` ra `Success! 82 passed, 0 failed.` (66 sau QA Task 13, cộng 1 run của R13-05 và 15 run của Task 14); `envs/dev` 26 passed (25 + 1); `envs/prod` 12 passed; `modules/app-iam` 38 passed; `node --test` 101 passed (84 + 1 + 16).
 
 ## Bạn cần làm
 
@@ -60,24 +61,24 @@ terraform plan -out=tfplan
 
 | State của bootstrap | Dòng `Plan:` mong đợi |
 |---|---|
-| Đã deploy tới Task 13 (27 resource) | `Plan: 14 to add, 1 to change, 0 to destroy.` |
-| Rỗng | `Plan: 41 to add, 0 to change, 0 to destroy.` |
+| Đã deploy tới Task 13 (27 resource) | `Plan: 16 to add, 1 to change, 0 to destroy.` |
+| Rỗng | `Plan: 43 to add, 0 to change, 0 to destroy.` |
 
-Agent đo số 41 bằng mock provider: một file test nháp trong `bootstrap/build/tests/` có 1 run `command = plan`, chạy bằng `terraform test -verbose -test-directory=build/tests`. Số 14 và 1 là suy ra, chưa đo: 41 trừ 27 của Task 13 là 14 resource mới (boundary, 2 role, 2 attachment `PowerUserAccess`, 4 inline policy, 4 resource exclusive, policy `deny-bootstrap-state` của role plan). Thay đổi tại chỗ (`~`) duy nhất là `aws_iam_role_policies_exclusive.ci_plan`, vì danh sách policy của role plan có thêm `deny-bootstrap-state`; thuộc tính `policy_names` không buộc thay mới (provider v6.75.0, `role_policies_exclusive.go`). Nếu ở Task 12 bạn đã bật cost allocation tag, thêm đúng `-var="activate_cost_allocation_tags=true"`.
+Agent đo số 43 bằng mock provider ngày 2026-12-22: file test nháp `bootstrap/build/tests/plan_count.tftest.hcl` (thư mục `build/` không vào Git) có 1 run `command = plan`, chạy bằng `terraform test -verbose -no-color -test-directory=build/tests`; output in `Plan: 43 to add, 0 to change, 0 to destroy.` Số 16 và 1 là suy ra, chưa đo: 43 trừ 27 của Task 13 là 16 resource mới (boundary, 2 role, 2 attachment `PowerUserAccess`, 6 inline policy, 4 resource exclusive, policy `deny-bootstrap-state` của role plan). Thay đổi tại chỗ (`~`) duy nhất là `aws_iam_role_policies_exclusive.ci_plan`, vì danh sách policy của role plan có thêm `deny-bootstrap-state`; thuộc tính `policy_names` không buộc thay mới (provider v6.75.0, `role_policies_exclusive.go`). Nếu ở Task 12 bạn đã bật cost allocation tag, thêm đúng `-var="activate_cost_allocation_tags=true"`.
 
 Kiểm trong plan:
 
 - `aws_iam_policy.workload_boundary`: `name = "devop2-workload-boundary"`. Nội dung `policy` hiện `(known after apply)` khi state rỗng, vì nó chứa tên bucket artifacts.
 - `aws_iam_role.ci_apply["dev"]` và `["prod"]`: tên `devop2-ci-apply-dev`, `devop2-ci-apply-prod`, `max_session_duration = 3600`.
 - `aws_iam_role_policy_attachment.ci_apply_power_user[...]`: `policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"`.
-- Inline policy `manage-workload-roles` và `terraform-state` cho mỗi role; `deny-bootstrap-state` cho `devop2-ci-plan`.
+- Inline policy `manage-workload-roles`, `terraform-state` và `protect-bootstrap` cho mỗi role; `deny-bootstrap-state` cho `devop2-ci-plan`.
 - Output `ci_apply_dev_role_arn`, `ci_apply_prod_role_arn`, `workload_boundary_policy_arn` hiện `(sensitive value)`.
 
 ```powershell
 terraform apply tfplan
 ```
 
-Mong đợi: `Apply complete! Resources: 14 added, 1 changed, 0 destroyed.` (hoặc `41 added, 0 changed` nếu state rỗng).
+Mong đợi: `Apply complete! Resources: 16 added, 1 changed, 0 destroyed.` (hoặc `43 added, 0 changed` nếu state rỗng).
 
 Kiểm trên AWS (các lệnh chỉ đọc):
 
@@ -89,7 +90,7 @@ aws iam list-role-policies --role-name devop2-ci-apply-dev --query "PolicyNames"
 aws iam list-role-policies --role-name devop2-ci-plan --query "PolicyNames" --output text
 ```
 
-Mong đợi: hai lệnh đầu mỗi lệnh in một khối `StringEquals` với `aud` là `sts.amazonaws.com` và đúng một `sub`, kết thúc bằng `:environment:dev` hoặc `:environment:prod`; lệnh ba in `PowerUserAccess`; lệnh bốn in `manage-workload-roles terraform-state`; lệnh năm in `deny-bootstrap-state terraform-state-lock`.
+Mong đợi: hai lệnh đầu mỗi lệnh in một khối `StringEquals` với `aud` là `sts.amazonaws.com` và đúng một `sub`, kết thúc bằng `:environment:dev` hoặc `:environment:prod`; lệnh ba in `PowerUserAccess`; lệnh bốn in `manage-workload-roles protect-bootstrap terraform-state`; lệnh năm in `deny-bootstrap-state terraform-state-lock`.
 
 Kiểm boundary bằng policy simulator (chỉ tính toán, không tạo gì):
 
@@ -98,14 +99,19 @@ $dev = terraform output -raw ci_apply_dev_role_arn
 $plan = terraform output -raw ci_plan_role_arn
 $boundary = terraform output -raw workload_boundary_policy_arn
 $bucket = terraform output -raw state_bucket_name
+$artifacts = terraform output -raw artifacts_bucket_name
 $account = aws sts get-caller-identity --query Account --output text
 aws iam simulate-principal-policy --policy-source-arn $dev --action-names iam:CreateRole --resource-arns "arn:aws:iam::${account}:role/devop2-dev-test" --context-entries "ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=$boundary,ContextKeyType=string" --query "EvaluationResults[].EvalDecision" --output text
 aws iam simulate-principal-policy --policy-source-arn $dev --action-names iam:CreateRole --resource-arns "arn:aws:iam::${account}:role/devop2-dev-test" --query "EvaluationResults[].EvalDecision" --output text
 aws iam simulate-principal-policy --policy-source-arn $dev --action-names iam:CreateRole --resource-arns "arn:aws:iam::${account}:role/devop2-prod-test" --context-entries "ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=$boundary,ContextKeyType=string" --query "EvaluationResults[].EvalDecision" --output text
 aws iam simulate-principal-policy --policy-source-arn $plan --action-names s3:GetObject --resource-arns "arn:aws:s3:::$bucket/bootstrap/terraform.tfstate" --query "EvaluationResults[].EvalDecision" --output text
+aws iam simulate-principal-policy --policy-source-arn $dev --action-names s3:PutBucketPolicy --resource-arns "arn:aws:s3:::$bucket" --query "EvaluationResults[].EvalDecision" --output text
+aws iam simulate-principal-policy --policy-source-arn $dev --action-names s3:PutObject --resource-arns "arn:aws:s3:::$artifacts/app/dev/app-test.zip" --query "EvaluationResults[].EvalDecision" --output text
+aws iam simulate-principal-policy --policy-source-arn $dev --action-names budgets:ModifyBudget --resource-arns "arn:aws:budgets::${account}:budget/devop2-bootstrap-monthly-budget" --query "EvaluationResults[].EvalDecision" --output text
+aws iam simulate-principal-policy --policy-source-arn $dev --action-names sns:Unsubscribe --resource-arns "arn:aws:sns:ap-southeast-1:${account}:devop2-alerts" --query "EvaluationResults[].EvalDecision" --output text
 ```
 
-Mong đợi, theo thứ tự: `allowed` (có boundary), `implicitDeny` (không có boundary), `implicitDeny` (tên của prod), `explicitDeny` (role plan đọc state bootstrap). Cú pháp `--context-entries` lấy từ AWS CLI reference của `simulate-principal-policy` (tra ngày 2026-12-22); việc simulator nhận ARN với `ContextKeyType=string` cho khóa kiểu ARN thì cần kiểm chứng ở lần chạy đầu. `$dev`, `$plan`, `$boundary`, `$account` chứa account ID: đừng dán chúng.
+Mong đợi, theo thứ tự: `allowed` (có boundary), `implicitDeny` (không có boundary), `implicitDeny` (tên của prod), `explicitDeny` (role plan đọc state bootstrap), `explicitDeny` (sửa bucket policy của bucket state), `allowed` (upload release của dev), `explicitDeny` (sửa budget), `explicitDeny` (hủy đăng ký email của topic cảnh báo). Cú pháp `--context-entries` lấy từ AWS CLI reference của `simulate-principal-policy` (tra ngày 2026-12-22); việc simulator nhận ARN với `ContextKeyType=string` cho khóa kiểu ARN thì cần kiểm chứng ở lần chạy đầu. Dòng cuối cũng là chỗ kiểm chứng `sns:Unsubscribe` được xét trên ARN của topic, như Service Authorization Reference ghi. `$dev`, `$plan`, `$boundary`, `$account` chứa account ID: đừng dán chúng.
 
 ### Bước 2. Tạo environment `dev` và `prod` trên GitHub
 
@@ -153,9 +159,9 @@ Chép ARN thẳng từ terminal vào ô, không lưu vào file. Chụp trang Var
 - `deploy-prod`: Skipped, không hỏi duyệt.
 - Tìm account ID (Ctrl+F) trong summary và log: không thấy.
 
-### Bước 6. Chạy tay với `create_prod` để dựng prod, duyệt, rồi gỡ prod
+### Bước 6. Chạy tay để dựng prod, duyệt, rồi gỡ prod
 
-1. **Actions**, **CD**, **Run workflow**, branch `main`, đánh dấu `create_prod`, **Run workflow**.
+1. **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. Workflow không có ô nào để đánh dấu: chính việc chạy tay là yêu cầu plan prod.
 2. `plan-prod` plan toàn bộ prod. Mong đợi khi state prod rỗng: `Plan: 45 to add, 0 to change, 0 to destroy.` (đo bằng mock ở Task 12).
 3. Kiểm file plan đã mã hóa: ở trang run, phần **Artifacts**, tải `prod-plan` (GitHub giao file zip), giải nén, xem 8 byte đầu:
 
@@ -183,7 +189,12 @@ Nếu job lỗi, xem runbook mục "CD deployments (Task 14)", phần "If a job 
 
 **Vì sao mã hóa plan.** File plan chứa giá trị nhạy cảm ở dạng chữ thường (tài liệu `terraform plan`). Artifact của repo public có thể bị người khác tải (cần kiểm chứng theo cài đặt của repo). Job mã hóa bằng `openssl enc -aes-256-cbc -pbkdf2 -salt`: AES-256 là thuật toán, PBKDF2 biến key thành khóa mã hóa, `-salt` thêm muối ngẫu nhiên nên hai lần mã hóa cùng nội dung ra hai file khác nhau. Key đi qua biến môi trường (`-pass env:PLAN_ENCRYPTION_KEY`), không nằm trên dòng lệnh, nên không lộ qua danh sách tiến trình. Artifact chỉ giữ 1 ngày.
 
-**State rỗng và input của `workflow_dispatch`.** Khi prod đã gỡ, state rỗng, plan nào cũng là "tạo toàn bộ prod". Nếu không chặn, mỗi lần merge sẽ hỏi duyệt một lần dựng prod. Job `plan-prod` chạy `terraform state list` trước: không có resource thì ghi "skipped: prod state is empty" và dừng. Muốn dựng prod lần đầu, bạn chạy tay workflow với input boolean `create_prod`. Khi chạy do push, `inputs` rỗng, nên `CREATE_PROD` là chuỗi rỗng.
+**State rỗng và lần chạy tay.** Khi prod đã gỡ, state rỗng, plan nào cũng là "tạo toàn bộ prod". Nếu không chặn, mỗi lần merge sẽ hỏi duyệt một lần dựng prod. Job `plan-prod` chạy `terraform state list` trước. Run do push mà state không có resource thì ghi "skipped: prod state is empty" và dừng. Run chạy tay (`github.event_name` là `workflow_dispatch`) thì luôn plan, kể cả khi state rỗng: muốn dựng prod lần đầu, bạn chạy tay workflow. Bản trước có input boolean `create_prod` cho việc này; input đó bị bỏ vì không ai chạy tay workflow CD với mục đích khác, và Checkov (`CKV_GHA_7`) coi mọi input của `workflow_dispatch` là tham số người dùng, nên phải skip. Không có input thì không cần skip.
+
+**Deny bảo vệ bootstrap.** `PowerUserAccess` cho mọi quyền ngoài IAM, kể cả trên tài nguyên của bootstrap: role dev có thể tắt versioning của bucket state, sửa bucket policy, xóa key KMS của cảnh báo, hủy đăng ký email, trỏ SSM parameter sang bucket khác hay xóa budget. Môi trường không bao giờ cần làm những việc đó: `envs/` chỉ đọc bootstrap qua data source. Inline policy `protect-bootstrap` có 7 statement `Deny`, mỗi statement cho một nhóm tài nguyên. Hai điểm cần chú ý:
+
+- Deny cấp bucket dùng ARN của bucket (`arn:aws:s3:::devop2-tfstate-...`), không có `/*`. Action cấp bucket (`s3:PutBucketPolicy`, `s3:PutBucketVersioning`...) được xét trên ARN bucket; action cấp object (`s3:PutObject`) được xét trên ARN object (`.../app/dev/app-<hash>.zip`). Vì vậy Deny chặn cài đặt của bucket mà release và state vẫn ghi được.
+- Một số API dùng chung một action: xóa lifecycle cần `s3:PutLifecycleConfiguration`, gỡ public access block cần `s3:PutBucketPublicAccessBlock` (Service Authorization Reference của S3). Chặn đúng tên action thì chặn được cả việc xóa.
 
 **Permissions boundary.** Boundary là một managed policy gắn vào role như "trần quyền". Quyền thật của role là phần giao giữa policy của role và boundary. Boundary không cấp quyền gì, chỉ cắt bớt. Role triển khai được tạo role, nhưng IAM chỉ cho `CreateRole` khi request có boundary `devop2-workload-boundary` (khóa điều kiện `iam:PermissionsBoundary`). Boundary không có action IAM nào, nên role mới không tạo được role khác. Không có boundary, CI có thể tạo `devop2-dev-x` gắn `AdministratorAccess`, gắn nó vào một EC2 và lấy toàn quyền tài khoản: đó là leo thang đặc quyền (privilege escalation).
 
@@ -243,7 +254,7 @@ esac
 
 Kiểm state rỗng: `terraform state list` in ra không gì khi state không có resource, và báo lỗi `No state file was found!` khi chưa có object state (mã nguồn Terraform v1.17.3, `internal/command/state_list.go`). Bước này coi cả hai là "chưa deploy"; lỗi khác làm job đỏ.
 
-Mọi giá trị từ `vars`, `secrets`, `inputs` vào script qua `env:`; không có `${{ }}` trong `run:` (test JS kiểm điều này).
+Mọi giá trị từ `vars`, `secrets`, `github` vào script qua `env:`; không có `${{ }}` trong `run:` (test JS kiểm điều này).
 
 Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag trỏ thẳng tới commit):
 
@@ -260,8 +271,12 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
 | `bootstrap/main.tf`: bỏ điều kiện boundary của statement `CreateRole` | Run `create_role_and_permission_changes_require_the_boundary` fail |
 | `envs/dev/main.tf`: ghi cứng ARN boundary thay cho data source | Run `boundary_follows_the_policy_found_by_name` fail |
 | `cd.yml`: `retention-days: 7` và bỏ `environment: prod` | 2 test JS fail: "encrypted ... one day" và "deploy-prod waits in the prod environment" |
+| `cd.yml`: điều kiện chạy tay đổi từ `workflow_dispatch` thành `push` | Test JS "plan-prod skips the plan on an empty prod state, except in a manual run" fail |
+| `bootstrap/main.tf`: Deny cấp bucket đổi thành `<bucket>/*` | Run `protect_bootstrap_denies_the_settings_of_both_buckets` fail (2 assert) |
+| `bootstrap/main.tf`: thêm `s3:PutObject*` vào Deny cấp bucket | Run `deploy_roles_still_write_their_release_and_state` fail |
+| `bootstrap/main.tf`: Deny IAM đổi từ `role/devop2-ci-*` thành `role/devop2-*` | Run `protect_bootstrap_denies_changes_to_the_ci_roles_and_the_oidc_provider` fail (2 assert: sai resource, và chặn cả `devop2-<env>-app`) |
 
-**Checkov.** Quét Terraform ở gốc repo: 171 passed, 0 failed, 28 skipped (trước task này 122, 0, 25). Lần đầu, boundary viết bằng biểu thức `for` và Checkov báo pass; khi viết các statement ra từng dòng, Checkov đọc được và báo 3 check trên boundary: `CKV_AWS_288`, `CKV_AWS_290`, `CKV_AWS_355`. Cả ba coi mọi `aws_iam_policy` là policy cấp quyền, trong khi boundary không cấp quyền gì; các action đó chép từ `AmazonSSMManagedInstanceCore`. Agent skip có lý do (ADR 0007). Checkov không báo gì về `PowerUserAccess` hay quyền IAM của role triển khai: `manage-workload-roles` qua mọi check IAM. Quét GitHub Actions (`checkov -d .github --framework github_actions`): 195 passed, 0 failed, 1 skipped; skip là `CKV_GHA_7` (input `create_prod`), có lý do trong `cd.yml` và ADR 0007. Bước quét này không nằm trong `scripts/check.ps1`.
+**Checkov.** Quét Terraform ở gốc repo: 179 passed, 0 failed, 28 skipped (trước task này 122, 0, 25). Lần đầu, boundary viết bằng biểu thức `for` và Checkov báo pass; khi viết các statement ra từng dòng, Checkov đọc được và báo 3 check trên boundary: `CKV_AWS_288`, `CKV_AWS_290`, `CKV_AWS_355`. Cả ba coi mọi `aws_iam_policy` là policy cấp quyền, trong khi boundary không cấp quyền gì; các action đó chép từ `AmazonSSMManagedInstanceCore`. Agent skip có lý do (ADR 0007). Checkov không báo gì về `PowerUserAccess`, quyền IAM của role triển khai hay `protect-bootstrap`: các inline policy qua mọi check IAM. Quét GitHub Actions (`checkov -d .github --framework github_actions`): 196 passed, 0 failed, 0 skipped; `CKV_GHA_7` pass vì lần chạy tay không có input. Bước quét này không nằm trong `scripts/check.ps1`.
 
 **Chi phí.** IAM role, policy, lời gọi STS và GitHub environment: không tính phí (cần kiểm chứng trong tài liệu IAM và trang billing của GitHub). Artifact: một file nén nhỏ, giữ 1 ngày, nằm trong dung lượng miễn phí của repo public (cần kiểm chứng). Rủi ro chi phí thật là thứ pipeline dựng: dev khoảng 0,128 USD/giờ, prod khoảng 0,218 USD/giờ khi chạy (`docs/cost-estimate.md`, tra ngày 2026-12-17).
 
@@ -276,6 +291,9 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
 3. **Vì sao tách role plan (chỉ đọc) và role deploy theo từng environment?**
    Gợi ý: plan chạy trên mọi PR, nên chỉ được đọc. Role deploy chỉ lấy được trong environment có luật bảo vệ (branch `main`, reviewer cho prod); role dev không đụng được prod (trust theo environment, `Deny` trên state và release của prod). Một lỗi hay một token lộ ở dev không lan sang prod.
 
+4. **Role CI có `PowerUserAccess`. Làm sao giữ nó xa các tài nguyên nền tảng (bucket state, key KMS, budget) mà không viết lại cả policy?**
+   Gợi ý: thêm explicit `Deny` trên đúng ARN của các tài nguyên đó; `Deny` thắng mọi `Allow`. Với S3, Deny cấp bucket đặt trên ARN bucket không có `/*`, nên object vẫn ghi được. Viết test kiểm cả hai chiều: action bị chặn có mặt, và action cần cho deploy không bị chặn. Ngoài ra có thể dùng resource policy hoặc SCP (cần AWS Organizations).
+
 ## Bài tự làm
 
 1. Đọc `bootstrap/main.tf`, inline policy `manage-workload-roles`. Giả sử Task sau thêm một role thứ hai tên `devop2-dev-worker` cần policy `AmazonS3ReadOnlyAccess`. Deployment sẽ lỗi ở bước nào, với thông báo gì? Phải sửa chỗ nào, và vì sao không được thêm `IAMFullAccess`?
@@ -286,10 +304,10 @@ Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag tr�
 
 Dán vào chat (và vào `docs/evidence/task-14.md`), nhớ che account ID:
 
-- Dòng `Plan: ...` và `Apply complete! ...` của bootstrap (để so với `14 to add, 1 to change` hoặc `41 to add`).
-- Kết quả hai lệnh `aws iam get-role ... Condition` và 4 dòng của `simulate-principal-policy` (`allowed`, `implicitDeny`, `implicitDeny`, `explicitDeny`).
+- Dòng `Plan: ...` và `Apply complete! ...` của bootstrap (để so với `16 to add, 1 to change` hoặc `43 to add`).
+- Kết quả hai lệnh `aws iam get-role ... Condition` và 8 dòng của `simulate-principal-policy` (`allowed`, `implicitDeny`, `implicitDeny`, `explicitDeny`, `explicitDeny`, `allowed`, `explicitDeny`, `explicitDeny`).
 - Ảnh trang Environments (`dev`, `prod` với rule branch `main`; `prod` có Required reviewers), trang Variables đã che ARN, trang Secrets có `PLAN_ENCRYPTION_KEY`.
 - Link run của lần merge với `DEV_AUTO_APPLY = true`: dòng `Apply complete!` của `deploy-dev`, summary `skipped: prod state is empty` của `plan-prod`.
-- Link run chạy tay với `create_prod`: dòng `Plan:` của `plan-prod`, 8 byte đầu của artifact (`Salted__`), ảnh **Waiting**, dòng `Apply complete!` của `deploy-prod`.
+- Link run chạy tay: dòng `Plan:` của `plan-prod`, 8 byte đầu của artifact (`Salted__`), ảnh **Waiting**, dòng `Apply complete!` của `deploy-prod`.
 - Link run của lần merge với `DEV_AUTO_APPLY = false`.
-- Nếu có lỗi `AccessDenied`: tên action và job; agent sẽ bổ sung vào `manage-workload-roles`.
+- Nếu có lỗi `AccessDenied`: tên action và job; agent sẽ bổ sung vào `manage-workload-roles`. Nếu lỗi ghi `explicit deny` trên tài nguyên của bootstrap, đó là `protect-bootstrap` chặn có chủ đích (runbook, mục "If a job fails").
