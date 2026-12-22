@@ -155,6 +155,17 @@ test('keepAliveTimeout is 65000 ms and headersTimeout is longer', async (t) => {
   assert.ok(app.server.requestTimeout >= app.server.headersTimeout);
 });
 
+test('a keep-alive client is told the 65-second timeout', async (t) => {
+  const { app } = await startWithFakeImds(t);
+  const agent = new http.Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+
+  const res = await get(app.port, '/health', { agent });
+
+  assert.equal(res.headers.connection, 'keep-alive');
+  assert.equal(res.headers['keep-alive'], 'timeout=65');
+});
+
 test('writes one JSON log line at startup with port, version, instance ID and AZ', async (t) => {
   const { app, lines } = await startWithFakeImds(t);
 
