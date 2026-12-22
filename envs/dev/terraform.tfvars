@@ -17,3 +17,7 @@ single_nat_gateway = true
 
 # The app listens on this port; only the load balancer may reach it.
 app_port = 3000
+
+# Off in dev, so the environment can be torn down at the end of each session.
+# prod turns it on (Task 11).
+alb_deletion_protection = false

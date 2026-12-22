@@ -8,6 +8,23 @@ mock_provider "aws" {
       region = "ap-southeast-1"
     }
   }
+
+  # Under command = apply the provider checks that the listener receives real
+  # ARNs, so the mock sets ARNs in the AWS format. 123456789012 is the example
+  # account ID of the AWS documentation, not a real account.
+  mock_resource "aws_lb" {
+    defaults = {
+      arn        = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:loadbalancer/app/devop2-dev-alb/0123456789abcdef"
+      arn_suffix = "app/devop2-dev-alb/0123456789abcdef"
+    }
+  }
+
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn        = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-dev-app/fedcba9876543210"
+      arn_suffix = "targetgroup/devop2-dev-app/fedcba9876543210"
+    }
+  }
 }
 
 run "dev_network" {
@@ -124,6 +141,48 @@ run "root_passes_app_port_to_security_module" {
   }
 }
 
+run "dev_alb" {
+  command = plan
+
+  assert {
+    condition     = var.alb_deletion_protection == false
+    error_message = "dev must set alb_deletion_protection = false in terraform.tfvars, so the environment can be torn down at the end of a session."
+  }
+
+  # Read from the load balancer inside the module, so it also fails when
+  # main.tf passes another value than var.alb_deletion_protection.
+  assert {
+    condition     = module.alb.deletion_protection == false
+    error_message = "The load balancer in dev must have deletion protection off."
+  }
+
+  assert {
+    condition     = module.alb.app_port == var.app_port && module.alb.app_port == module.security.app_port
+    error_message = "The target group must use the same app_port as the security group rules."
+  }
+}
+
+# dev uses false and 3000, so the run above cannot tell a hard-coded value
+# from a passed one. prod (Task 11) reuses these files with true.
+run "root_passes_inputs_to_alb_module" {
+  command = plan
+
+  variables {
+    alb_deletion_protection = true
+    app_port                = 8080
+  }
+
+  assert {
+    condition     = module.alb.deletion_protection == true
+    error_message = "The dev root must pass var.alb_deletion_protection to the alb module."
+  }
+
+  assert {
+    condition     = module.alb.app_port == 8080 && module.security.app_port == 8080
+    error_message = "The dev root must pass var.app_port to both the alb and the security module."
+  }
+}
+
 # Under command = plan the VPC ID is unknown, so any wiring would pass.
 # command = apply gives the VPC a mock ID that the security groups must carry
 # (docs/qa/review-task-05.md, R5-02).
@@ -133,5 +192,26 @@ run "security_groups_use_the_dev_vpc" {
   assert {
     condition     = module.security.vpc_id == module.network.vpc_id
     error_message = "The dev root must pass the VPC ID of the network module to the security module."
+  }
+}
+
+# Subnet and security group IDs are unknown under plan, so this run uses
+# command = apply and compares the mock IDs.
+run "alb_uses_public_subnets_and_alb_security_group" {
+  command = apply
+
+  assert {
+    condition     = module.alb.subnet_ids == toset(module.network.public_subnet_ids)
+    error_message = "The load balancer must use exactly the public subnets of the network module."
+  }
+
+  assert {
+    condition     = module.alb.security_group_ids == toset([module.security.alb_sg_id])
+    error_message = "The load balancer must have only the load balancer security group of the security module."
+  }
+
+  assert {
+    condition     = output.alb_dns_name == module.alb.alb_dns_name
+    error_message = "The root must output the DNS name of the load balancer."
   }
 }

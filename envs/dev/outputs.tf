@@ -42,3 +42,8 @@ output "app_sg_id" {
   description = "ID of the app security group."
   value       = module.security.app_sg_id
 }
+
+output "alb_dns_name" {
+  description = "Public DNS name of the load balancer. The site is at http://<alb_dns_name>/."
+  value       = module.alb.alb_dns_name
+}

@@ -52,3 +52,8 @@ variable "app_port" {
   type        = number
   description = "TCP port that the app listens on. Only the load balancer security group may reach the app on this port."
 }
+
+variable "alb_deletion_protection" {
+  type        = bool
+  description = "true: AWS refuses to delete the load balancer until the setting is turned off (prod). false: the environment can be torn down at the end of a session (dev)."
+}

@@ -8,6 +8,21 @@ mock_provider "aws" {
       region = "ap-southeast-1"
     }
   }
+
+  # Added in Task 6: under command = apply the provider checks that the
+  # listener of modules/alb receives real ARNs. 123456789012 is the example
+  # account ID of the AWS documentation, not a real account.
+  mock_resource "aws_lb" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:loadbalancer/app/devop2-dev-alb/0123456789abcdef"
+    }
+  }
+
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/devop2-dev-app/fedcba9876543210"
+    }
+  }
 }
 
 # The load balancer (Task 6) and the launch template (Task 9) read the group
