@@ -60,12 +60,7 @@ The drill has two methods. Both are valid, and they expect different numbers of 
 | A. CLI (Auto Scaling API) | A planned removal: the group deregisters the instance and waits for the deregistration delay (30 seconds) before it stops it | 0 or very few |
 | B. EC2 console | A crash: the load balancer keeps sending requests until 2 health checks fail (about 20 seconds) | A few |
 
-The runbook commands have no `--region` and use the region of the profile. The commands in this file pass `--region ap-southeast-1`. Check the profile once:
-
-```text
-> aws configure get region --profile devop2
-(paste the value; expected: ap-southeast-1)
-```
+Every AWS CLI command in `docs/runbook.md`, "Incident drills (Task 10)", and in this file passes `--region ap-southeast-1`, so the commands work even when the `devop2` profile has no Region.
 
 ### Request loop and instance choice
 
@@ -123,7 +118,7 @@ Changes AWS; run it yourself. `--no-should-decrement-desired-capacity` keeps the
 
 - [ ] I used this method
 
-Changes AWS; do it yourself. EC2 console, **Instances**, select the instance, **Instance state**, **Terminate**.
+Changes AWS; do it yourself. EC2 console, **Instances**, select the instance, **Instance state**, **Terminate (delete) instance**.
 
 ```text
 (write the instance ID and the UTC time of the click)
@@ -131,7 +126,7 @@ Changes AWS; do it yourself. EC2 console, **Instances**, select the instance, **
 
 | Event | Time (UTC) |
 |---|---|
-| Terminate clicked (ID: `i-...`) | |
+| **Terminate (delete) instance** clicked (ID: `i-...`) | |
 | Target `unhealthy` or `draining` | |
 | The group starts a replacement (`Launching a new EC2 instance`) | |
 | Replacement `healthy` in the target group | |
