@@ -402,3 +402,226 @@ aws ec2 describe-addresses --region ap-southeast-1 --filters "Name=tag:Project,V
 ```
 
 `describe-nat-gateways` takes `--filter` (singular); `describe-addresses` takes `--filters`.
+
+## 9. Round 2 (2026-12-22): fixes for R4-01 to R4-05
+
+| Item | Value |
+|---|---|
+| Reviewer | Tester agent (`tester`) |
+| Date | 2026-12-22 |
+| Branch | `task-04-network-private` |
+| Commits reviewed | `git diff f5682ed..HEAD`: `6fe408e`, `24a3cdc`, `b1a4752`, `5fadd20`, `96e1e8a`, `0e65a07`, and `ed57c66` (team rules, no effect on code). HEAD was `ed57c66` and the working tree was clean when this round started. |
+| Reviewed against | Section 6 of this file (R4-01 to R4-06); the tech lead's assignment for round 2, including the three accepted points below; `docs/backlog/task-04.md` and the Task 4 criteria in `scripts/create-task-issues.ps1:66-70`; decision D-08 in `docs/plan.md` section 4 |
+| Tools | Terraform v1.17.3 on windows_amd64; AWS provider 6.75.0 (mocked); TFLint 0.66.0 with ruleset AWS 0.50.0; Checkov 3.4.15 |
+
+Line numbers in this section refer to the files at `ed57c66`, and to `modules/network/tests/subnet_cidr_edge_cases.tftest.hcl` at `906bd5c`. Sections 1 to 8 describe `1010485` and stay as they were; 9.6 lists what in them no longer holds.
+
+Before this round the tech lead accepted three points. QA checked them as behavior (9.3, 9.5), not as findings:
+
+1. The overlap rule counts a pair that cannot be compared as not overlapping (`try(..., true)`).
+2. The containment rule counts a block that cannot be compared as outside the VPC (`try(..., false)`).
+3. When `public_subnet_cidrs` is wrong, the errors of `private_subnet_cidrs` appear only in the next plan, after the public list is fixed.
+
+### 9.1 Summary
+
+- R4-01 to R4-05 are fixed. The R4-02 fix goes beyond the proposal in 6.1: an overlap rule that compares every pair of subnet blocks also rejects partial overlaps. R4-06 stays closed without a change (D-08).
+- `scripts/check.ps1` exits 0 before and after the QA tests: 16 PASS and 1 SKIP (no app yet). `terraform test (modules/network)` reports 29 passed at `ed57c66` and 40 passed at `906bd5c`. Checkov reports 33 passed, 0 failed and 4 skipped, as in round 1.
+- AC-1 to AC-4 (section 3) still pass with the same runs. AC-5 and AC-6 stay manual. AC-7 (ADR 0003) gained one Consequences line (R4-04).
+- QA added 11 runs in `modules/network/tests/subnet_cidr_edge_cases.tftest.hcl` (`906bd5c`): the cases in the assignment, three gaps in the dev's runs, and two runs that pin the order in which Terraform reports input errors (9.5).
+- The dev plan under the mock is still `Plan: 20 to add, 0 to change, 0 to destroy.`, and the root still has 7 outputs.
+- New findings: 1 minor and 4 info. R4-07 (minor): subnet blocks smaller than /28 pass every input rule and the plan, and only AWS rejects them while the change is made. R4-08 (info): the provider, not the module rule, stops a VPC block outside /16 to /28. R4-09 to R4-11 (info): documentation follow-ups.
+
+### 9.2 Commits and files
+
+| Commit | Message | Files |
+|---|---|---|
+| `6fe408e` | feat(network): output subnet CIDR blocks for root tests (task 04) | `modules/network/outputs.tf`, `modules/network/README.md`, `modules/network/tests/network.tftest.hcl`, `envs/dev/tests/dev.tftest.hcl` |
+| `24a3cdc` | feat(network): accept only IPv4 CIDR blocks written with their network address (task 04) | `modules/network/`: `variables.tf`, `README.md`, `tests/network.tftest.hcl` |
+| `b1a4752` | feat(network): reject subnet CIDR blocks that overlap or leave the VPC (task 04) | `modules/network/`: `variables.tf`, `README.md`, `tests/network.tftest.hcl` |
+| `5fadd20` | docs(network): note that the first AZ holds the shared NAT gateway (task 04) | `docs/adr/0003-nat-gateway-layout.md`, `modules/network/README.md` |
+| `96e1e8a` | docs(network): explain the subnet CIDR checks (task 04) | `docs/learning/task-04.md`, `modules/network/README.md` |
+| `0e65a07` | docs(conventions): allow a purpose name for a single resource of a type (task 04) | `docs/conventions.md` |
+| `ed57c66` | docs(team): let the tech lead decide open questions | `AGENTS.md`, `docs/team.md`. Read only: no effect on code or tests |
+
+`git diff --stat f5682ed..HEAD`: 10 files, 300 insertions, 30 deletions. `modules/network/main.tf` and every `.tf` file in `envs/dev/` outside `tests/` are unchanged. `git diff --check f5682ed..HEAD` prints nothing.
+
+### 9.3 Commands and main output
+
+From the repository root at `ed57c66`, before any QA change. Excerpt: the lines for each run are replaced by counts in parentheses, and the Summary is complete.
+
+```text
+PS> $env:TF_PLUGIN_CACHE_DIR = 'C:\Users\a\Downloads\New folder\devop2-aws-terraform\.terraform\plugin-cache'; powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check.ps1
+==> terraform test (modules/network)
+tests\nat_layout_edge_cases.tftest.hcl... pass        (6 runs)
+tests\network.tftest.hcl... pass                      (23 runs, the 11 of round 1 and 12 new)
+Success! 29 passed, 0 failed.
+==> terraform test (envs/dev)
+Success! 2 passed, 0 failed.
+==> checkov
+File association not found for extension .py
+Passed checks: 33, Failed checks: 0, Skipped checks: 4
+
+================ Summary ================
+PASS  terraform fmt -check -recursive
+PASS  terraform init (bootstrap)
+PASS  terraform validate (bootstrap)
+PASS  terraform test (bootstrap)
+PASS  terraform init (modules/network)
+PASS  terraform validate (modules/network)
+PASS  terraform test (modules/network)
+PASS  terraform init (modules/secure-bucket)
+PASS  terraform validate (modules/secure-bucket)
+PASS  terraform test (modules/secure-bucket)
+PASS  terraform init (envs/dev)
+PASS  terraform validate (envs/dev)
+PASS  terraform test (envs/dev)
+PASS  tflint --init
+PASS  tflint --recursive
+PASS  checkov
+SKIP  node --test: no app/package.json yet
+
+All checks passed.
+(exit code 0)
+```
+
+At `906bd5c`, with the QA file committed, the same command printed the same Summary with exit code 0. `terraform test (modules/network)` reported `40 passed, 0 failed` (6 + 23 + 11). `terraform fmt -check -recursive -diff` printed nothing. The line `File association not found for extension .py` appears in both runs before the Checkov results; the Checkov step still passes, and QA did not look for its cause.
+
+Plan size, `terraform test "-filter=tests\dev.tftest.hcl" -verbose -no-color` in `envs/dev`: `Plan: 20 to add, 0 to change, 0 to destroy.`, the private subnets with `cidr_block = "10.10.10.0/24"` and `"10.10.11.0/24"`, and the same 7 root outputs under "Changes to Outputs" as in round 1.
+
+A run without `expect_failures` prints each error and the rule that raised it. Each excerpt below comes from its own temporary run in `subnet_cidr_edge_cases.tftest.hcl`, removed before the commit:
+
+```text
+# public 10.10.0.0/24, 10.10.2.0/23; private 10.10.3.0/24, 10.10.11.0/24
+No two CIDR blocks in public_subnet_cidrs and private_subnet_cidrs may
+overlap, not even partly; for example 10.10.2.0/23 overlaps 10.10.3.0/24.
+This rule checks both lists, so it also reports an overlap between two public
+blocks.
+This was checked by the validation rule at variables.tf:100,3-13.
+
+# public 10.10.0.0/15, 10.10.1.0/24
+Every entry in public_subnet_cidrs must be inside vpc_cidr, for example
+10.10.0.0/24 inside 10.10.0.0/16.
+This was checked by the validation rule at variables.tf:52,3-13.
+
+# public 10.10.0.0/24, 10.99.1.0/24; private 10.10.0.0/24 (one block for two AZs, and a duplicate)
+(only the error above from variables.tf:52; no error for private_subnet_cidrs)
+
+# private 10.10.10.0/24, 10.10.11.0 (prefix length missing)
+Every entry in private_subnet_cidrs must be a valid IPv4 CIDR block written
+with its network address, for example 10.10.10.0/24. ...
+This was checked by the validation rule at variables.tf:79,3-13.
+Every entry in private_subnet_cidrs must be inside vpc_cidr, for example
+10.10.10.0/24 inside 10.10.0.0/16.
+This was checked by the validation rule at variables.tf:88,3-13.
+
+# vpc_cidr 10.0.0.0/8 (no input rule fails)
+Error: expected "cidr_block" to contain a network Value with between 16 and 28 significant bits, got: 8
+  with aws_vpc.this,
+  on main.tf line 17, in resource "aws_vpc" "this":
+
+# control: vpc_cidr 10.10.0.0/33 and duplicate AZs, expect_failures = [var.vpc_cidr] only
+  run "qa_tmp_control_unexpected_failure"... fail
+Each Availability Zone may appear only once.
+This was checked by the validation rule at variables.tf:28,3-13.
+```
+
+The control shows that a run fails when an input that it does not list fails. A run that lists only `var.vpc_cidr` therefore also proves that no other input reported an error. With both inputs listed (`expect_failures = [var.vpc_cidr, var.azs]`), the same inputs passed.
+
+R4-01, test-side check of the swap: two temporary runs at the end of `envs/dev/tests/nat_layout_wiring.tftest.hcl` passed the private CIDR list as `public_subnet_cidrs` and the public list as `private_subnet_cidrs`. The module outputs showed the swapped blocks, and the two asserts copied from `dev_network` failed:
+
+```text
+  run "qa_tmp_dev_asserts_catch_swap"... fail
+Error: Test assertion failed
+  on tests\nat_layout_wiring.tftest.hcl line 55, in run "qa_tmp_dev_asserts_catch_swap":
+  55:     condition     = module.network.public_subnet_cidr_blocks == ["10.10.0.0/24", "10.10.1.0/24"]
+    │ -   "10.10.10.0/24",
+    │ -   "10.10.11.0/24"
+    │ +   "10.10.0.0/24",
+    │ +   "10.10.1.0/24"
+(the private assert at line 60 failed the same way)
+```
+
+The file was then written back; `git status --short` showed it unchanged.
+
+### 9.4 Status of the round 1 findings
+
+| ID | Status | Fix (file and line at `ed57c66`) | Tests | QA check |
+|---|---|---|---|---|
+| R4-01 | Fixed (option A) | Outputs `public_subnet_cidr_blocks` (`modules/network/outputs.tf:19-22`) and `private_subnet_cidr_blocks` (`outputs.tf:29-32`) read `cidr_block` from the subnets, in the order of `azs` | `envs/dev/tests/dev.tftest.hcl`, run `dev_network`, asserts at lines 50-53 and 55-58. `modules/network/tests/network.tftest.hcl`: run `public_network`, assert at lines 97-100; run `private_subnets`, assert at lines 182-185; run `cidr_block_outputs_follow_azs_order` (lines 324-340, AZs reversed) | With the lists swapped at the module input, the root asserts fail (9.3). That is the effect of the swap in `envs/dev/main.tf` that the dev tried (`docs/learning/task-04.md:221`). QA could not repeat that edit: the tester may not edit `envs/dev/main.tf`. |
+| R4-02 | Fixed, beyond the proposal | Containment rule for each subnet list: `variables.tf:52-67` (public) and `88-98` (private), with the expression from 6.1. Overlap rule on `private_subnet_cidrs`, `variables.tf:100-120`: every ordered pair of `concat(public, private)` with `i != j` is compared at the shorter prefix length of the pair | `network.tftest.hcl` runs `rejects_public_cidr_outside_vpc` (lines 476-485), `rejects_private_cidr_outside_vpc` (487-496), `rejects_private_cidr_equal_to_public` (498-507), `rejects_private_cidr_covering_public` (509-521), `rejects_overlapping_public_cidrs` (523-533) | 11 QA runs (9.5). The partial overlap is reported by the overlap rule, and a block larger than the VPC by the containment rule (9.3). New gap: R4-07. |
+| R4-03 | Fixed | `can(cidrnetmask(x)) && try(cidrsubnet(x, 0, 0) == x, false)` for `vpc_cidr` (`variables.tf:14`), `public_subnet_cidrs` (`43-50`) and `private_subnet_cidrs` (`79-86`). `cidrnetmask` only accepts IPv4 [8]; `cidrsubnet(x, 0, 0)` returns the block written with its network address. The messages now say what the rule checks | `network.tftest.hcl` runs `rejects_ipv6_vpc_cidr` (409-417), `rejects_vpc_cidr_with_host_bits` (419-428), `rejects_ipv6_public_cidr` (430-438), `rejects_public_cidr_with_host_bits` (440-449), `rejects_ipv6_private_cidr` (451-459), `rejects_private_cidr_with_host_bits` (461-470) | Temporary runs: the same rule also rejects an IPv4-mapped IPv6 block (`vpc_cidr = "::ffff:10.10.0.0/112"`) and blocks with leading zeros (`010.010.000.000/16`, `10.10.010.0/24`). `cidrnetmask` reads leading zeros as decimal [8], so the comparison with the canonical form is what rejects them. The error now names the input and the rule (9.3), not `main.tf:80`. |
+| R4-04 | Fixed | `modules/network/README.md:43` (`single_nat_gateway` row) and `docs/adr/0003-nat-gateway-layout.md:42` (Consequences): the first AZ holds the shared NAT gateway, and changing it replaces the NAT gateway and its Elastic IP. `README.md:90` lists `nat_layout_edge_cases.tftest.hcl` | QA runs `reordered_azs_single_nat` and `reordered_azs_nat_per_az` (round 1) | Read against the runs: the text matches |
+| R4-05 | Fixed in the conventions | `docs/conventions.md:11` allows "a noun that names the purpose when it says more", with `aws_eip.nat` and `aws_vpc_endpoint.s3` as examples | None needed | `AGENTS.md:51` keeps the old wording (R4-11) |
+| R4-06 | Closed, no change | Decision D-08 (`docs/plan.md` section 4): the S3 endpoint keeps the default policy | | `modules/network/main.tf` is unchanged since `1010485` |
+
+### 9.5 Edge cases and QA runs
+
+"Kept" runs are in `modules/network/tests/subnet_cidr_edge_cases.tftest.hcl` at `906bd5c`. "Temporary" runs were removed before the commit. Inputs list only the values that differ from the dev IP plan.
+
+| Case | Input | Expected, with source | Observed | Run |
+|---|---|---|---|---|
+| Two adjacent blocks, no overlap | public `10.10.0.0/25`, `10.10.0.128/25`; private `10.10.1.0/24`, `10.10.2.0/23` | Accept. AWS splits a /24 into these two /25 blocks in its own example [6] | Accepted; both CIDR outputs equal the inputs | `accepts_adjacent_blocks` (lines 35-50), kept. A temporary copy with `10.10.0.192/26`, which is inside `10.10.0.128/25`, was rejected. |
+| A /24 inside a /23, different first address | public `10.10.0.0/24`, `10.10.2.0/23`; private `10.10.3.0/24`, `10.10.11.0/24` | Reject: subnet blocks in a VPC cannot overlap [6] | Rejected, by the overlap rule only (9.3) | `rejects_private_block_inside_public_block` (55-64), kept. The dev's `rejects_private_cidr_covering_public` has the larger block in the other list. |
+| The same, both blocks private | private `10.10.10.0/23`, `10.10.11.0/24` | Reject [6] | Rejected | `rejects_overlapping_private_blocks` (69-77), kept. No dev run has two overlapping private blocks. |
+| Subnet equal to `vpc_cidr` | public `10.10.0.0/16`, `10.10.1.0/24` | Reject. A subnet may use the whole VPC block only as the single subnet of the VPC [6], and the module always has at least 4 subnets | The public rules accept it (equal counts as inside); the overlap rule on `private_subnet_cidrs` rejects it | `rejects_public_block_equal_to_vpc` (84-92), kept. Temporary: the same block as a private entry is rejected too. |
+| Subnet larger than the VPC | public `10.10.0.0/15`, `10.10.1.0/24` | Reject | Rejected by the containment rule on `public_subnet_cidrs` (9.3) | `rejects_public_block_larger_than_vpc` (98-106), kept. No dev run depends on the prefix length comparison at `variables.tf:61`. If it were removed, the error would move to the overlap rule on the other input, and this run would fail. |
+| Last block of the /16 | private `10.10.10.0/24`, `10.10.255.0/24` | Accept | Accepted. Temporary: the last /28, `10.10.255.240/28`, is accepted too | `accepts_last_block_of_vpc` (111-122), kept |
+| First block after the /16 | private `10.10.10.0/24`, `10.11.0.0/24` | Reject | Rejected | `rejects_first_block_after_vpc` (124-132), kept |
+| VPC prefix inside an octet | `vpc_cidr = "10.10.0.0/20"`; private `10.10.15.0/24`, then `10.10.16.0/24` | Accept the first, reject the second | As expected | Temporary |
+| prod IP plan | `vpc_cidr = "10.20.0.0/16"`; public `10.20.0.0/24`, `10.20.1.0/24`; private `10.20.10.0/24`, `10.20.11.0/24`; `single_nat_gateway = false` | Accept (`docs/conventions.md`, "Environments and IP plan") | Accepted; 2 NAT gateways in the plan | `accepts_prod_ip_plan` (136-155), kept |
+| 3 AZs, valid | `ap-southeast-1a` to `1c`, with `10.10.0.0/24` to `10.10.2.0/24` and `10.10.10.0/24` to `10.10.12.0/24` | Accept | Accepted | Temporary. `three_azs_single_nat` in `nat_layout_edge_cases.tftest.hcl` covers it too. |
+| 3 AZs, only the third entries overlap | the same, with private `10.10.2.128/25` in the third AZ | Reject | Rejected | `rejects_overlap_in_third_az` (160-170), kept |
+| `vpc_cidr` wrong, subnets outside it | `vpc_cidr = "10.20.0.5/16"` | Only the `vpc_cidr` error (`modules/network/README.md:45`) | As expected | `vpc_cidr_error_hides_subnet_errors` (178-188), kept |
+| Both subnet lists wrong | public `10.10.0.0/24`, `10.99.1.0/24`; private `10.10.0.0/24` only | Only the public error (accepted point 3) | Only the containment error from `variables.tf:52` (9.3) | `public_error_hides_private_errors` (190-201), kept |
+| Typo in a private block | private `10.10.10.0/24`, `10.10.11.0` | Two messages and no overlap message (accepted points 1 and 2) | The rules at `variables.tf:79` and `88` report it; the overlap rule does not (9.3) | Temporary. The rejection itself is the dev's `rejects_invalid_private_cidr`. |
+| IPv4-mapped IPv6, leading zeros | see R4-03 in 9.4 | Reject | Rejected | Temporary |
+| Subnet smaller than /28 | private `10.10.10.0/29`; then `10.10.10.10/32` | AWS allows IPv4 subnet blocks from /16 to /28 [6] | Both plans pass. No input rule and no provider check rejects them | Temporary; R4-07 |
+| VPC larger than /16 | `vpc_cidr = "10.0.0.0/8"` | AWS allows IPv4 VPC blocks from /16 to /28 [7] | The module rules pass; the provider stops the plan at `main.tf:17` (9.3) | Temporary; R4-08 |
+
+Why these runs are kept: the overlap and containment rules are index and prefix arithmetic. A later simplification, for example comparing only public blocks with private blocks, comparing only the first two indexes, or dropping the prefix length comparison, would pass every dev run but fail one of the kept runs.
+
+The two runs at lines 178-201 pin the order that `modules/network/README.md:45` and the comments at `variables.tf:56-58` and `104-106` describe. Terraform checks the inputs in this order because the validation node of each input variable is referenceable as that variable, so everything that refers to the variable waits for its rules [9], and the graph walker skips every node whose dependency failed [10]. If a Terraform upgrade changes this, the two runs fail, and the README and the comments need an update; the rules still reject the wrong inputs.
+
+Each reject run at lines 55-170 differs from an accepted input in one value, so a rule that stopped rejecting would make its run fail with a missing expected failure. QA could not edit `variables.tf` to watch the runs fail: the tester may not edit `.tf` files outside `tests/`.
+
+- [6] Subnet CIDR blocks: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html (read 2026-12-22)
+- [7] VPC CIDR blocks, "IPv4 VPC CIDR blocks": https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html (read 2026-12-22)
+- [8] Terraform `cidrnetmask` function: https://developer.hashicorp.com/terraform/language/functions/cidrnetmask (read 2026-12-22)
+- [9] Terraform v1.17.3 source, `internal/terraform/node_variable_validation.go`, `ReferenceableAddrs` and `References`: https://raw.githubusercontent.com/hashicorp/terraform/v1.17.3/internal/terraform/node_variable_validation.go (read 2026-12-22)
+- [10] Terraform v1.17.3 source, `internal/dag/walk.go`, `walkVertex`: https://raw.githubusercontent.com/hashicorp/terraform/v1.17.3/internal/dag/walk.go (read 2026-12-22)
+
+### 9.6 Statements in sections 1 to 8 that no longer hold
+
+- Section 6, R4-02, last sentence: "Partial overlaps, for example a `/23` that covers a `/24`, would still be caught only by AWS." The sentence described the validations proposed in 6.1. At `ed57c66` the overlap rule (`variables.tf:100-120`) rejects partial overlaps during the plan: runs `rejects_private_cidr_covering_public`, `rejects_private_block_inside_public_block`, `rejects_overlapping_private_blocks` and `rejects_overlap_in_third_az`. The sentence no longer holds.
+- Section 6.1: the overlap rule replaced the proposed `distinct` check and also rejects duplicates. The containment check is the one proposed there.
+- Summary and section 5.3: the rows "A private CIDR block equal to a public one", "Private CIDR blocks outside the VPC", "IPv6 CIDR block" and "Host bits set" are now stopped by the module input rules during the plan, not by AWS or by the provider at `main.tf:80`.
+- Section 4: S-01 points to the old validity rule at `variables.tf:55-58`; it is now at `79-86`, and `private_subnet_cidrs` has 4 rules. S-13: the module now has 9 outputs; the root still has 7.
+- Section 8 still holds; 9.9 lists what round 2 adds.
+
+### 9.7 New findings
+
+No blocker or major finding.
+
+| ID | Severity | File and line | Finding | Recommendation |
+|---|---|---|---|---|
+| R4-07 | minor | `modules/network/variables.tf:43-50`, `79-86` | Subnet blocks smaller than /28 pass every input rule. AWS allows IPv4 subnet blocks from /16 to /28 [6], and the AWS provider does not check the size of `aws_subnet.cidr_block`: temporary runs with `10.10.10.0/29` and `10.10.10.10/32` passed the plan. The mock still runs the provider's own checks; one of them stopped the /8 VPC in 9.3. The lower bound already holds, because a subnet must be inside the VPC and the provider requires a VPC block from /16 to /28 (R4-08). As in R4-02, AWS would reject such a subnet only while the change is made, when the Elastic IP (it depends on no subnet) and maybe the NAT gateway already exist and bill (Terraform behavior, not run against AWS). The IP plan uses /24 blocks only, so no current input is affected. | Cheap: add `tonumber(split("/", cidr)[1]) <= 28` to the IPv4 rule of both subnet lists, or a separate rule with its own message, and one `expect_failures` run with a /29 block. Under D-13, fix it at the start of the next task. |
+| R4-08 | info | `modules/network/variables.tf:10-16`; `modules/network/main.tf:17` | A VPC block outside /16 to /28, for example `10.0.0.0/8`, passes the `vpc_cidr` rule. The AWS provider stops it during the plan ("between 16 and 28 significant bits"), so nothing is created, but the error points to `main.tf:17` instead of the input, as R4-03 did before the fix (9.3). | Optional: also check `16 <= prefix <= 28` in the `vpc_cidr` rule, so that the message names the input. |
+| R4-09 | info | `modules/network/README.md:80-92`; `docs/learning/task-04.md:27` | The README test list and the learning note ("Tester thêm 2 file test") do not mention `subnet_cidr_edge_cases.tftest.hcl`, which QA adds in this round. | One line in each. The dev can add them with R4-07. |
+| R4-10 | info | `docs/learning/task-04.md:206` | The heading "Các luật kiểm CIDR (QA vòng 3, R4-02 và R4-03)" names round 3. This review is round 2. | Write "QA vòng 2", or drop the round number. |
+| R4-11 | info | `AGENTS.md:51`; `docs/plan.md` section 2 (local file) | After R4-05, `docs/conventions.md:11` allows a purpose noun for the only resource of a type, but `AGENTS.md:51` and the plan still say "dùng `this` hoặc `main` khi module chỉ có một resource cùng loại". `AGENTS.md` names the conventions as its source, so the code still follows a written rule, but the two texts now differ. | The tech lead may copy the new wording into `AGENTS.md:51` and the plan. |
+
+### 9.8 Not checked, and why
+
+- AWS behavior: the error for a /29 subnet at creation, and which resources exist when it fails (R4-07). No credentials, and the tester may not call AWS.
+- The dev's four code mutations in `docs/learning/task-04.md:213` (`max` instead of `min`, containment rule off, network address part removed, `cidrhost` back in the private rule) and the swap in `envs/dev/main.tf` (line 221 of the note): repeating them needs edits outside `tests/`. 9.3 has the test-side equivalent of the swap.
+- The CI `checks` job: the branch is not pushed yet.
+- Line endings and ASCII by bytes: no allowed command reads bytes. `git diff --check f5682ed..HEAD` and `git diff --cached --check` before `906bd5c` printed nothing, and `.gitattributes:3` normalizes text files to LF.
+- The cause of `File association not found for extension .py` in the Checkov step (9.3).
+
+### 9.9 Manual checks for the PO
+
+Section 8 still applies. Round 2 adds no resource and no root output, so the numbers there stay the same:
+
+- [ ] `terraform plan -out=tfplan` in `envs/dev` prints `Plan: 20 to add, 0 to change, 0 to destroy.` from an empty state, or `11 to add` on top of the Task 3 resources (`main.tf` did not change since round 1). The private subnets show `10.10.10.0/24` and `10.10.11.0/24`.
+- [ ] `terraform output` in `envs/dev` lists the same 7 outputs as before. `public_subnet_cidr_blocks` and `private_subnet_cidr_blocks` are outputs of the module only; the root tests read them.
+- [ ] If a plan stops with `Invalid value for variable`, read the message and the rule line it names in `modules/network/variables.tf`, fix `terraform.tfvars` and plan again. When both subnet lists are wrong, the plan reports the public list first and the private list only after that fix (accepted point 3).
