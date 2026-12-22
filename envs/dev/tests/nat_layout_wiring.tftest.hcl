@@ -10,6 +10,16 @@ mock_provider "aws" {
   }
 }
 
+# Added in Task 7: the root reads the artifacts bucket name from an SSM
+# parameter. A fixed, valid bucket name instead of a random mock string, so
+# this check does not depend on how the mock builds strings.
+override_data {
+  target = data.aws_ssm_parameter.artifacts_bucket
+  values = {
+    insecure_value = "devop2-artifacts-abc123"
+  }
+}
+
 # dev sets single_nat_gateway = true, which is also the module default, so the
 # dev inputs alone cannot show that the root passes the value to the module.
 # prod (Task 11) reuses these files with single_nat_gateway = false.

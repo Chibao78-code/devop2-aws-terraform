@@ -25,6 +25,16 @@ mock_provider "aws" {
   }
 }
 
+# Added in Task 7: the root reads the artifacts bucket name from an SSM
+# parameter. A fixed, valid bucket name instead of a random mock string, so
+# this check does not depend on how the mock builds strings.
+override_data {
+  target = data.aws_ssm_parameter.artifacts_bucket
+  values = {
+    insecure_value = "devop2-artifacts-abc123"
+  }
+}
+
 # The load balancer (Task 6) and the launch template (Task 9) read the group
 # IDs from the root outputs or from the module. command = apply gives each
 # group a mock ID, so a swapped output (alb_sg_id = module.security.app_sg_id)

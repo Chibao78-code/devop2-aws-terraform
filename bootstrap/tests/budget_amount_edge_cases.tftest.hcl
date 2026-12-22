@@ -28,8 +28,9 @@ run "accepts_decimal_budget" {
 }
 
 # Added in the Task 5 review (docs/qa/review-task-05.md, section 5) for the
-# pattern rule from decision D-11. Each value below passes or fails the
-# pattern ^([0-9]*\.)?[0-9]+$ and the "greater than zero" rule as noted.
+# rule that follows the Budgets API amount pattern. Each value below passes or
+# fails the pattern ^([0-9]*\.)?[0-9]+$ and the "greater than zero" rule as
+# noted.
 
 # Two decimal places: matches the pattern and is greater than zero.
 run "accepts_two_decimal_places_budget" {
