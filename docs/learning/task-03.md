@@ -18,7 +18,7 @@ Sau task này bạn có:
 | `modules/network/outputs.tf` | Output `vpc_id`, `vpc_cidr`, `public_subnet_ids` |
 | `modules/network/versions.tf`, `README.md` | Phiên bản Terraform và provider; mô tả module |
 | `modules/network/tests/network.tftest.hcl` | 5 test: 1 test cấu hình đúng, 4 test đầu vào sai phải bị chặn |
-| `envs/dev/terraform.tf` | Phiên bản Terraform, provider, backend `s3` (tên bucket còn là placeholder) |
+| `envs/dev/terraform.tf` | Phiên bản Terraform, provider, backend `s3` (tên bucket không nằm trong code mà truyền lúc `init` bằng `backend.hcl`) |
 | `envs/dev/providers.tf` | Region và `default_tags`, `Environment` lấy từ biến |
 | `envs/dev/variables.tf`, `terraform.tfvars` | Đầu vào của dev theo bảng IP trong `docs/conventions.md` |
 | `envs/dev/main.tf` | Gọi module `network`, đặt tiền tố tên `devop2-dev` |
@@ -32,24 +32,31 @@ Sau task này bạn có:
 
 Điều kiện trước: đã xong Task 1 (đăng nhập AWS) và Task 2 (bootstrap đã apply, state đã migrate, bạn có tên state bucket).
 
-### Bước 1. Điền tên state bucket vào backend của dev
+### Bước 1. Tạo file `backend.hcl` cho dev
 
-Mở `envs/dev/terraform.tf`, thay `REPLACE-WITH-STATE-BUCKET-NAME` bằng tên bucket. Lấy tên bằng lệnh:
+Không sửa `envs/dev/terraform.tf`. Khối `backend "s3"` trong file đó không có dòng `bucket`; tên bucket nằm trong file `envs/dev/backend.hcl` chỉ có một dòng:
 
-```powershell
-terraform "-chdir=C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap" output -raw state_bucket_name
+```hcl
+bucket = "<tên state bucket>"
 ```
 
-Hoặc gửi tên bucket cho agent để agent điền. Tên bucket không chứa account ID nên dán vào chat được.
+Tạo file bằng PowerShell (lấy tên từ output của bootstrap):
 
-Khối `backend` không dùng được biến, nên tên bucket phải ghi thẳng vào file.
+```powershell
+$bucket = terraform "-chdir=C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap" output -raw state_bucket_name
+Set-Content -Path "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev\backend.hcl" -Value "bucket = `"$bucket`"" -Encoding ascii
+```
+
+Nếu đã làm ở Task 2 (Bước 2) thì bỏ qua bước này. `backend.hcl` nằm trong `.gitignore`, nên không bị commit.
+
+Khối `backend` không dùng được biến, nên tên bucket được truyền lúc `terraform init` (partial configuration, xem `docs/runbook.md`, mục "Backend configuration file").
 
 ### Bước 2. Plan và apply
 
 ```powershell
 $env:AWS_PROFILE = "devop2"
 Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
-terraform init
+terraform init -backend-config=backend.hcl
 terraform plan -out=tfplan
 ```
 
@@ -64,7 +71,7 @@ terraform output
 
 File `tfplan` nằm trong `.gitignore`, không bị commit.
 
-Nếu `terraform init` báo không tìm thấy bucket, kiểm tra lại Bước 1.
+Nếu `terraform init` báo không tìm thấy bucket, kiểm tra lại tên trong `backend.hcl` (Bước 1).
 
 ### Bước 3. Kiểm tra trên console
 
@@ -143,7 +150,7 @@ Trong mô tả PR, ghi `Closes #<số issue của Task 3>`. Job `checks` phải 
 
 `envs/dev/main.tf`: `local.name_prefix = "devop2-${var.environment}"` cho ra `devop2-dev`. Mọi module sau này dùng chung tiền tố này, nên tên resource luôn theo quy tắc `devop2-<env>-<thành phần>`.
 
-`envs/dev/terraform.tf`: backend `s3` với `key = "dev/terraform.tfstate"`, `use_lockfile = true` để khóa state, `encrypt = true` để mã hóa. `scripts/check.ps1` chạy `terraform init -backend=false`, nên placeholder của tên bucket không làm hỏng việc kiểm tra trên máy và trên CI.
+`envs/dev/terraform.tf`: backend `s3` với `key = "dev/terraform.tfstate"`, `use_lockfile = true` để khóa state, `encrypt = true` để mã hóa. Tên bucket không có trong khối này; nó đến từ `backend.hcl` lúc `terraform init -backend-config=backend.hcl`. `scripts/check.ps1` chạy `terraform init -backend=false`, nên việc kiểm tra trên máy và trên CI không cần tên bucket.
 
 `envs/dev/tests/dev.tftest.hcl`: 7 assertion kiểm tra CIDR của VPC, số subnet, `environment = "dev"`, thứ tự AZ, dải IP của public subnet, tiền tố tên `devop2-dev` và các output của root.
 

@@ -15,7 +15,7 @@ Sau task này bạn có:
 |---|---|
 | `modules/secure-bucket/` | Module bucket an toàn, dùng cho state (Task 2) và artifact (Task 7) |
 | `modules/secure-bucket/tests/secure_bucket.tftest.hcl` | Test bằng mock provider: không cần credential AWS |
-| `bootstrap/terraform.tf` | Phiên bản Terraform, provider, và khối `backend "s3"` đang comment (mở ra sau lần apply đầu) |
+| `bootstrap/terraform.tf` | Phiên bản Terraform, provider, và khối `backend "s3"` đang comment, không có dòng `bucket` (mở ra sau lần apply đầu; tên bucket nằm trong `backend.hcl`) |
 | `bootstrap/providers.tf` | Region và `default_tags` với `Environment = "bootstrap"` |
 | `bootstrap/main.tf` | Hậu tố ngẫu nhiên, state bucket, budget |
 | `bootstrap/variables.tf`, `outputs.tf`, `terraform.tfvars` | Biến (email không nằm ở đây), output `state_bucket_name` |
@@ -59,7 +59,15 @@ Nếu `terraform init` báo `wsarecv: An established connection was aborted`, ch
 
 ### Bước 2. Migrate state lên S3
 
-Làm theo mục "Bootstrap and state migration" trong `docs/runbook.md`. Hoặc gửi tên bucket cho agent, agent sẽ mở khối `backend "s3"` và điền tên vào `bootstrap/terraform.tf` và `envs/dev/terraform.tf`.
+Làm theo mục "Bootstrap and state migration" trong `docs/runbook.md`. Tóm tắt:
+
+1. Tạo file `bootstrap/backend.hcl` chỉ có một dòng `bucket = "<tên state bucket>"` (cách tạo bằng PowerShell ở mục "Backend configuration file" của runbook). File này nằm trong `.gitignore`, không bị commit.
+2. Mở comment khối `backend "s3"` trong `bootstrap/terraform.tf`. Khối này không có dòng `bucket`, nên không phải điền tên bucket vào code.
+3. Chạy `terraform init -migrate-state -backend-config=backend.hcl` và trả lời `yes`.
+
+Làm thêm `envs/dev/backend.hcl` với cùng nội dung; Task 3 dùng file này. Bạn cũng có thể bảo agent mở comment khối backend; agent không cần biết tên bucket.
+
+**Vì sao tên bucket không nằm trong code.** Khối `backend` không đọc được biến. Cách cũ là ghi thẳng tên bucket vào `terraform.tf`, nên code có placeholder cho tới khi bạn apply bootstrap, và mỗi branch phải sửa lại. Terraform cho phép bỏ trống một số thiết lập của backend rồi truyền lúc `init` (partial configuration): trên máy bạn bằng file `backend.hcl`, trên CI bằng `-backend-config="bucket=..."` (Task 13). Terraform lưu thiết lập đã gộp trong thư mục `.terraform/`, nên các lệnh `plan` sau đó không cần thêm cờ.
 
 ### Bước 3. Demo khóa state
 
@@ -87,7 +95,7 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 
 **Versioning.** Mỗi lần ghi state, S3 giữ bản cũ thành noncurrent version. Apply hỏng hay state bị ghi sai thì khôi phục bản trước. Lifecycle xóa bản cũ sau 90 ngày để chi phí không tăng mãi.
 
-**Bài toán con gà và quả trứng.** Bucket chứa state được tạo bằng Terraform, nhưng trước khi bucket tồn tại thì state của chính nó không có chỗ để lưu. Cách giải: apply bootstrap bằng local state một lần, rồi `terraform init -migrate-state` để chép state lên bucket vừa tạo.
+**Bài toán con gà và quả trứng.** Bucket chứa state được tạo bằng Terraform, nhưng trước khi bucket tồn tại thì state của chính nó không có chỗ để lưu. Cách giải: apply bootstrap bằng local state một lần, rồi `terraform init -migrate-state -backend-config=backend.hcl` để chép state lên bucket vừa tạo.
 
 **`prevent_destroy`.** Terraform từ chối mọi plan có xóa bucket này. Muốn xóa thật phải sửa code qua PR, nên không xóa nhầm được bằng một lệnh `destroy`.
 

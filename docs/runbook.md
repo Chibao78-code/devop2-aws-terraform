@@ -59,17 +59,46 @@ The state bucket cannot hold its own state before it exists, so the first apply 
    terraform output -raw state_bucket_name
    ```
 
-4. In `bootstrap/terraform.tf`, uncomment the `backend "s3"` block and set `bucket` to the name printed in step 3.
+4. Create `bootstrap/backend.hcl` with the name printed in step 3 (see "Backend configuration file" below), then uncomment the `backend "s3"` block in `bootstrap/terraform.tf`. The block has no `bucket` line; the bucket name comes from `backend.hcl`.
 5. Move the state into the bucket. Answer `yes` when Terraform asks to copy the existing state:
 
    ```powershell
-   terraform init -migrate-state
+   terraform init -migrate-state -backend-config=backend.hcl
    terraform state list
    aws s3 ls s3://<state-bucket-name>/bootstrap/
    ```
 
 6. When `terraform state list` shows the resources and the bucket contains `bootstrap/terraform.tfstate`, delete the local copies `terraform.tfstate` and `terraform.tfstate.backup` in `bootstrap/`. They are ignored by Git, but they still contain the full state.
-7. Put the same bucket name in the `backend "s3"` block of `envs/dev/terraform.tf` (and later `envs/prod`).
+7. Create `envs/dev/backend.hcl` (and later `envs/prod/backend.hcl`) with the same bucket name. No `.tf` file changes.
+
+## Backend configuration file (Task 2)
+
+The `backend "s3"` blocks in `bootstrap/terraform.tf` and `envs/*/terraform.tf` set `key`, `region`, `use_lockfile` and `encrypt`, but not `bucket`. A backend block cannot read variables, and the bucket name differs between accounts, so it is passed at `terraform init` time instead. Terraform calls this a partial backend configuration.
+
+Create a file named `backend.hcl` in each root folder that uses the S3 backend (`bootstrap/` after the migration, `envs/dev`, `envs/prod`). It has one line:
+
+```hcl
+bucket = "devop2-tfstate-a1b2c3"
+```
+
+Use the real name from `terraform output -raw state_bucket_name` in `bootstrap/`. To write the file from PowerShell:
+
+```powershell
+$bucket = terraform "-chdir=C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap" output -raw state_bucket_name
+Set-Content -Path "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev\backend.hcl" -Value "bucket = `"$bucket`"" -Encoding ascii
+```
+
+Then initialize the root with that file:
+
+```powershell
+Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+terraform init -backend-config=backend.hcl
+```
+
+- `backend.hcl` is listed in `.gitignore`, so it is never committed. The bucket name holds no account ID, but keeping it out of the code means every branch works for every account without an edit.
+- Terraform stores the merged backend settings in `.terraform/`, so later `plan` and `apply` runs in the same folder need no extra flag. Run `init` with `-backend-config=backend.hcl` again after deleting `.terraform/` or on a new machine.
+- CI passes the same value on the command line: `terraform init -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"` (Task 13).
+- `scripts/check.ps1` runs `terraform init -backend=false`, so it needs no `backend.hcl`.
 
 ## Verify state locking (Task 2)
 

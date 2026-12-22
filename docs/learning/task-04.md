@@ -30,13 +30,13 @@ Khung bằng chứng `docs/evidence/task-04.md` do BA viết. Tester thêm 2 fil
 
 ### Bước 1. Plan và apply
 
-Điều kiện trước: đã xong Task 3, Bước 1 (tên state bucket đã điền vào `envs/dev/terraform.tf`), và đã đăng nhập AWS (`docs/runbook.md`, mục "Sign in to AWS from the command line").
+Điều kiện trước: đã xong Task 3, Bước 1 (file `envs/dev/backend.hcl` có tên state bucket), và đã đăng nhập AWS (`docs/runbook.md`, mục "Sign in to AWS from the command line").
 
 ```powershell
 $env:AWS_PROFILE = "devop2"
 aws sts get-caller-identity
 Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
-terraform init
+terraform init -backend-config=backend.hcl
 terraform plan -out=tfplan
 ```
 

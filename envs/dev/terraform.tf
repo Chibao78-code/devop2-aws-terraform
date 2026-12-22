@@ -8,10 +8,14 @@ terraform {
     }
   }
 
+  # Partial backend configuration: the bucket name is not in the code. The
+  # state bucket is created by bootstrap/. Put its name in backend.hcl next to
+  # this file (backend.hcl is ignored by Git):
+  #   bucket = "<state bucket>"
+  # and run: terraform init -backend-config=backend.hcl
+  # CI passes the bucket with -backend-config="bucket=..." instead.
+  # See docs/runbook.md, "Backend configuration file".
   backend "s3" {
-    # The state bucket is created by bootstrap/. Replace the placeholder with:
-    #   terraform -chdir=../../bootstrap output -raw state_bucket_name
-    bucket       = "REPLACE-WITH-STATE-BUCKET-NAME"
     key          = "dev/terraform.tfstate"
     region       = "ap-southeast-1"
     use_lockfile = true
