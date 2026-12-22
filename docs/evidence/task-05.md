@@ -36,6 +36,7 @@ The full run reads `.checkov.yaml`, whose `quiet: true` hides passed checks. Run
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-05.md)
+(Those numbers are for the Task 5 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -46,7 +47,7 @@ The full run reads `.checkov.yaml`, whose `quiet: true` hides passed checks. Run
 
 ## Console checks (screenshots or CLI output)
 
-VPC console, **Security groups**, filtered by the VPC `devop2-dev-vpc`. The names below follow `devop2-<env>-<component>`; check the exact names in the plan.
+VPC console, **Security groups**, filtered by the VPC `devop2-dev-vpc`. The names follow `devop2-<env>-<component>`: `modules/security/main.tf:12` and `:23` name the groups `<name_prefix>-alb` and `<name_prefix>-app`, and `envs/dev/main.tf:11` sets the prefix to `devop2-dev`. On the final code, `modules/security/main.tf` still defines exactly the four rules below.
 
 - [ ] Load balancer security group (`devop2-dev-alb`), **Inbound rules**: exactly one rule, TCP 80 from `0.0.0.0/0`, with a description
 - [ ] Load balancer security group, **Outbound rules**: exactly one rule, TCP 3000 to the app security group (`sg-...`), with a description
@@ -58,15 +59,16 @@ VPC console, **Security groups**, filtered by the VPC `devop2-dev-vpc`. The name
 
 ## Destroy at the end of the session
 
-Security groups have no charge, but `envs/dev` also contains the NAT gateway from Task 4, which is billed per hour (see "Cost note"). Run this in `envs/dev` when the checks are done (`docs/runbook.md`, "End-of-session checklist"):
+Security groups have no charge, but `envs/dev` also contains the NAT gateway from Task 4, which is billed per hour (see "Cost note"). On the final code it also contains the load balancer and two instances. Run this in `envs/dev` when the checks are done (`docs/runbook.md`, "End-of-session checklist"):
 
 ```text
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
 - [ ] VPC console, **Elastic IPs**: no address with the tag `Project = devop2`
+- [ ] On the final code: EC2 console, **Load balancers**: `devop2-dev-alb` is gone, and **Instances**: no instance with the tag `Project = devop2` in the Running state
 
 ## Cost note
 
@@ -80,7 +82,7 @@ Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD). D
 | NAT gateway, per GB processed | 0.059 |
 | Public IPv4 address, in use, per hour | 0.005 |
 
-dev costs 0.059 + 0.005 = 0.064 USD per hour while it exists, plus 0.059 USD for each GB that the NAT gateway processes.
+dev costs 0.059 + 0.005 = 0.064 USD per hour while it exists, plus 0.059 USD for each GB that the NAT gateway processes. On the final code, dev also runs the load balancer and two instances: about 0.128 USD per hour (`docs/cost-estimate.md`, section 2).
 
 ## Pull request
 

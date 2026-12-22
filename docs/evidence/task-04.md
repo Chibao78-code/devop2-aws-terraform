@@ -16,7 +16,8 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 ```text
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
-(Expected numbers: see docs/learning/task-04.md, step "Bước 1. Plan và apply")
+(Expected numbers: see docs/learning/task-04.md, step 1, the plan and apply step)
+(Those numbers are for the Task 4 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -38,15 +39,16 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## Destroy right after the check
 
-The NAT gateway and its Elastic IP are billed per hour (see "Cost note"). Run this in `envs/dev` as soon as the console checks are done (`docs/runbook.md`, "End-of-session checklist").
+The NAT gateway and its Elastic IP are billed per hour (see "Cost note"). On the final code, `envs/dev` also holds the load balancer and two instances, which are billed per hour too. Run this in `envs/dev` as soon as the console checks are done (`docs/runbook.md`, "End-of-session checklist").
 
 ```text
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state. A deleted NAT gateway stays in the list for about an hour, which is expected ([AWS docs](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-working-with.html#nat-gateway-deleting)).
 - [ ] VPC console, **Elastic IPs**: the NAT gateway's Elastic IP is released, and no address with the tag `Project = devop2` remains. Deleting a NAT gateway does not release its Elastic IP ([AWS docs](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-working-with.html#nat-gateway-deleting)), and an allocated Elastic IP is charged even when it is not associated ([AWS docs](https://docs.aws.amazon.com/vpc/latest/userguide/WorkWithEIPs.html#release-eip)).
+- [ ] On the final code: EC2 console, **Load balancers**: `devop2-dev-alb` is gone, and **Instances**: no instance with the tag `Project = devop2` in the Running state
 
 ## Cost note
 
@@ -60,7 +62,7 @@ Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD, ta
 | NAT gateway, per GB processed | 0.059 |
 | Public IPv4 address, in use, per hour | 0.005 |
 
-dev has one NAT gateway with one Elastic IP: 0.059 + 0.005 = 0.064 USD per hour, plus 0.059 USD for each GB that the NAT gateway processes.
+dev has one NAT gateway with one Elastic IP: 0.059 + 0.005 = 0.064 USD per hour, plus 0.059 USD for each GB that the NAT gateway processes. On the final code, dev also runs the load balancer and two instances: about 0.128 USD per hour (`docs/cost-estimate.md`, section 2).
 
 ## Pull request
 

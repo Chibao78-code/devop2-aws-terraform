@@ -37,6 +37,7 @@ The full run reads `.checkov.yaml`, whose `quiet: true` hides passed checks. Run
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-06.md)
+(Those numbers are for the Task 6 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -53,7 +54,8 @@ The full run reads `.checkov.yaml`, whose `quiet: true` hides passed checks. Run
 (paste the status line and the response headers)
 ```
 
-- [ ] The status is 503. The target group has no registered targets yet, and the load balancer answers 503 in that case ([ALB troubleshooting](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html), "HTTP 503").
+- [ ] Task 6 branch: the status is 503. The target group has no registered targets yet, and the load balancer answers 503 in that case ([ALB troubleshooting](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html), "HTTP 503").
+- [ ] Final code of main: the Auto Scaling Group of Task 9 registers 2 instances (`asg_min_size = 2` in `envs/dev/terraform.tfvars`). The status is 503 only until a target is healthy; then it is 200 with the JSON of the app, `instanceId`, `availabilityZone` and `version` (`app/src/handler.js:5`). Write which status you saw and when.
 
 If `curl.exe` reports that it could not resolve the host, wait a minute and run it again.
 
@@ -72,7 +74,7 @@ EC2 console, **Target groups**, `devop2-dev-app`:
 - [ ] Target type Instance, protocol HTTP, port 3000, VPC `devop2-dev-vpc`
 - [ ] **Health checks**: protocol HTTP, path `/health`, port Traffic port, success codes 200
 - [ ] **Attributes**: deregistration delay 30 seconds
-- [ ] **Targets**: no registered targets
+- [ ] **Targets**: no registered targets (Task 6 branch). On the final code: 2 registered targets, both healthy once the instances have booted (`docs/evidence/task-09.md`, "Target health")
 
 Both resources:
 
@@ -80,16 +82,17 @@ Both resources:
 
 ## Destroy at the end of the session
 
-The load balancer, its public IPv4 addresses and the NAT gateway from Task 4 are billed per hour (see "Cost note"). Run this in `envs/dev` when the checks are done (`docs/runbook.md`, "End-of-session checklist"):
+The load balancer, its public IPv4 addresses and the NAT gateway from Task 4 are billed per hour (see "Cost note"). On the final code, `envs/dev` also holds two instances. Run this in `envs/dev` when the checks are done (`docs/runbook.md`, "End-of-session checklist"):
 
 ```text
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] EC2 console, **Load balancers**: `devop2-dev-alb` is gone
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
 - [ ] VPC console, **Elastic IPs**: no address with the tag `Project = devop2`
+- [ ] On the final code: EC2 console, **Instances**: no instance with the tag `Project = devop2` in the Running state
 
 ## Cost note
 
@@ -103,7 +106,7 @@ Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD). D
 | NAT gateway, per hour | 0.059 |
 | NAT gateway, per GB processed | 0.059 |
 
-dev with one NAT gateway, its Elastic IP, the load balancer and two load balancer addresses (at least one per AZ; the real number is on the console, to verify): 0.059 + 0.005 + 0.0252 + 2 x 0.005 = 0.0992 USD per hour, plus LCU and NAT data charges.
+dev with one NAT gateway, its Elastic IP, the load balancer and two load balancer addresses (at least one per AZ; the real number is on the console, to verify): 0.059 + 0.005 + 0.0252 + 2 x 0.005 = 0.0992 USD per hour, plus LCU and NAT data charges. On the final code, dev also runs two t3.micro instances: about 0.128 USD per hour (`docs/cost-estimate.md`, section 2).
 
 ## Pull request
 

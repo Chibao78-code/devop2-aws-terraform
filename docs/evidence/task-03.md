@@ -35,6 +35,7 @@ All checks passed.
 ```text
 > terraform plan -out=tfplan
 (paste the "Plan:" line. Expected: Plan: 9 to add, 0 to change, 0 to destroy.)
+(9 is the count of the Task 3 code. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed. The final code also creates the NAT gateway, the load balancer and two instances, which are billed per hour: tear dev down at the end of the session, as in docs/runbook.md, "End-of-session checklist".)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -46,7 +47,7 @@ All checks passed.
 ## Console checks (screenshots or CLI output)
 
 - [ ] VPC `devop2-dev-vpc`: CIDR `10.10.0.0/16`, DNS resolution and DNS hostnames enabled
-- [ ] Resource map: two public subnets (`ap-southeast-1a` and `ap-southeast-1b`) and one route table that leads to the internet gateway
+- [ ] Resource map: two public subnets (`ap-southeast-1a` and `ap-southeast-1b`) and one route table that leads to the internet gateway. On the final code the map also shows the two private subnets and the two private route tables of Task 4
 - [ ] Route table `devop2-dev-public`: route `0.0.0.0/0` to `igw-...`
 - [ ] Both subnets: auto-assign public IPv4 address is off
 - [ ] Default security group of the VPC: no inbound and no outbound rules

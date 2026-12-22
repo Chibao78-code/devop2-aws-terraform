@@ -25,6 +25,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected: `Plan: 38 to add, 0 to change, 0 to destroy.` from an empty state, or `Plan: 4 to add, 1 to change, 0 to destroy.` on the Task 8 state, where the change is the health check of `module.alb.aws_lb_target_group.app`. Details in docs/learning/task-09.md)
+(Those numbers are for the Task 9 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -125,7 +126,7 @@ The instances, the load balancer and the NAT gateway are billed per hour (see "C
 
 ```text
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] EC2 console, **Instances**: no instance with the tag `Project = devop2` in the Running state

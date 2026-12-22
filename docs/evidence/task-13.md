@@ -25,6 +25,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-13.md)
+(Those numbers are for the Task 13 branch. On the final code of main, bootstrap is already deployed at this point (step 4 of the owner's checklist in docs/evidence/task-16.md), so expect "No changes."; a first plan from an empty state counts 43 (that file, "Resource counts").)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -33,11 +34,13 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 ## IAM checks (console screenshots or CLI output)
 
 - [ ] IAM, **Identity providers**: `token.actions.githubusercontent.com`, audience `sts.amazonaws.com`
-- [ ] IAM, **Roles**, `devop2-ci-plan`, **Permissions**: `ReadOnlyAccess` and the inline lock policy, nothing else
+- [ ] IAM, **Roles**, `devop2-ci-plan`, **Permissions**: the AWS managed policy `ReadOnlyAccess` and two inline policies, `terraform-state-lock` and `deny-bootstrap-state`, nothing else
 - [ ] **Trust relationships**: one statement with `StringEquals`, the audience `sts.amazonaws.com` and exactly these two subjects:
   - `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:pull_request`
   - `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:ref:refs/heads/main`
 - [ ] No `StringLike` and no `*` in the trust policy
+
+The policies of the role on the final code: `bootstrap/main.tf:267-270` attaches `ReadOnlyAccess`; `:281-282` is the inline policy `terraform-state-lock` (list the state bucket, read the dev and prod state, write and delete their lock objects); `:311-312` is the inline policy `deny-bootstrap-state` (Deny on the objects under `bootstrap/` of the state bucket, whose state holds the email addresses); `:325-336` keep only these policies on the role (`aws_iam_role_policy_attachments_exclusive.ci_plan` and `aws_iam_role_policies_exclusive.ci_plan`).
 
 CLI alternative. The query prints the conditions only, without the provider ARN:
 
@@ -74,6 +77,7 @@ After the variables are set, run the workflow again (push a commit or re-run the
 
 ```text
 (paste the "Plan:" line of each summary)
+(On the final code of main, while the states are empty: dev "Plan: 43 to add, 0 to change, 0 to destroy." and prod "Plan: 45 to add, 0 to change, 0 to destroy." (docs/evidence/task-16.md, "Resource counts"); "No changes." for an environment that is deployed.)
 dev:
 prod:
 ```

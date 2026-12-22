@@ -39,6 +39,7 @@ Run by the tech lead. Change one comment in `envs/prod/main.tf`, run the script,
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-11.md)
+(Those numbers are for the Task 11 branch. On the final code of main expect "Plan: 45 to add, 0 to change, 0 to destroy." while the prod state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when prod is already deployed, for example by the CD run of Task 14.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -93,7 +94,7 @@ Follow `docs/runbook.md`, "Tear down prod (Task 11)".
 
 ```text
 > terraform destroy -var="alb_deletion_protection=false"
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] EC2 console, **Instances**: no instance with the tag `Environment = prod` in the Running state

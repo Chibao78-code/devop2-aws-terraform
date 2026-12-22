@@ -1,6 +1,6 @@
 # Evidence: Task 7 - Node.js app and versioned release artifact
 
-Mask the 12-digit account ID (for example `1234********`) before committing this file. Bucket names, object keys and the app version do not contain the account ID. The ARN of the SSM parameter and the `SSEKMSKeyId` of an object do. Never paste the value of `TF_VAR_budget_email`.
+Mask the 12-digit account ID (for example `1234********`) before committing this file. Bucket names, object keys and the app version do not contain the account ID. The ARN of the SSM parameter and the `SSEKMSKeyId` of an object do. Never paste the value of `TF_VAR_budget_email` or `TF_VAR_alert_email`.
 
 ## Local checks
 
@@ -26,17 +26,19 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## Bootstrap plan and apply
 
-`bootstrap/backend.hcl` holds the name of the state bucket, like `envs/dev/backend.hcl`. Git ignores both files (`.gitignore`). The budget email is set for this terminal only and is never written to a file.
+`bootstrap/backend.hcl` holds the name of the state bucket, like `envs/dev/backend.hcl`. Git ignores both files (`.gitignore`). The email addresses are set for this terminal only and are never written to a file. On the final code, `bootstrap/` also needs `TF_VAR_alert_email`: the variable `alert_email` of Task 12 has no default (`bootstrap/variables.tf:42`).
 
 ```text
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
 > $env:TF_VAR_budget_email = "<your email>"
+> $env:TF_VAR_alert_email = "<your email>"
 > terraform init -backend-config=backend.hcl
 (paste the "Terraform has been successfully initialized!" line)
 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-07.md)
+(Those numbers are for the Task 7 branch. On the final code of main, bootstrap is already deployed at this point (step 4 of the owner's checklist in docs/evidence/task-16.md), so expect "No changes."; a first plan from an empty state counts 43 (that file, "Resource counts").)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -74,6 +76,7 @@ CLI alternative for the parameter. The selected fields contain no account ID; wi
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-07.md)
+(Those numbers are for the Task 7 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -122,12 +125,13 @@ Destroy `envs/dev` only; `bootstrap/` stays. The teardown also deletes the artif
 ```text
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] EC2 console, **Load balancers**: `devop2-dev-alb` is gone
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
 - [ ] VPC console, **Elastic IPs**: no address with the tag `Project = devop2`
+- [ ] On the final code: EC2 console, **Instances**: no instance with the tag `Project = devop2` in the Running state
 - [ ] S3 console: the state bucket and the artifacts bucket still exist
 
 ## Cost note
@@ -141,7 +145,7 @@ Source: `docs/cost-estimate.md`, section 1 (`ap-southeast-1`, on-demand, USD). D
 | Public IPv4 address, in use, per hour | 0.005 |
 | NAT gateway, per hour | 0.059 |
 
-The artifact is a few KB, so its storage costs a fraction of a cent per month. S3 request prices and the price of a standard SSM parameter are not in `docs/cost-estimate.md` yet (to verify). `envs/dev` costs 0.0992 USD per hour while it runs (Task 6), plus LCU and NAT data charges.
+The artifact is a few KB, so its storage costs a fraction of a cent per month. S3 request prices and the price of a standard SSM parameter are not in `docs/cost-estimate.md` yet (to verify). `envs/dev` costs 0.0992 USD per hour while it runs (Task 6), plus LCU and NAT data charges. On the final code, with the two t3.micro instances of Task 9, it costs about 0.128 USD per hour (`docs/cost-estimate.md`, section 2).
 
 ## Pull request
 

@@ -36,6 +36,7 @@ An instance refresh with 200% maximum healthy can double the number of instances
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-10.md)
+(Those numbers are for the Task 10 branch. On the final code of main expect "Plan: 43 to add, 0 to change, 0 to destroy." while the dev state is empty (docs/evidence/task-16.md, "Resource counts"), or "No changes." when dev is already deployed.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -61,6 +62,8 @@ The drill has two methods. Both are valid, and they expect different numbers of 
 | B. EC2 console | A crash: the load balancer keeps sending requests until 2 health checks fail (about 20 seconds) | A few |
 
 Every AWS CLI command in `docs/runbook.md`, "Incident drills (Task 10)", and in this file passes `--region ap-southeast-1`, so the commands work even when the `devop2` profile has no Region.
+
+On the final code, the four CloudWatch alarms of Task 12 also watch dev (`envs/dev/main.tf:134`, module `monitoring`), and each one emails on ALARM and on OK. A drill can cross their default thresholds in `modules/monitoring/variables.tf`, for example `devop2-dev-elb-5xx` (5 or more load balancer 5XX answers in one 60-second period) or `devop2-dev-unhealthy-hosts` (an unhealthy target in 2 periods in a row). Whether a drill does is to verify; write any alarm email in the timeline of the postmortem.
 
 ### Request loop and instance choice
 
@@ -187,6 +190,7 @@ Make the harmless change in `app/` that `docs/learning/task-10.md` gives. Start 
 > terraform plan -out=tfplan
 (paste the "Plan:" line)
 (Expected numbers: see docs/learning/task-10.md)
+(On the final code of main the same drill numbers are expected: only module "compute" uses the outputs of module "release" (envs/dev/main.tf:118-120), so a change in app/ replaces the artifact object and changes the launch template and the group, and nothing else. Derived from the code, not measured.)
 
 > terraform apply tfplan
 (paste the "Apply complete!" line)
@@ -239,7 +243,7 @@ Use the template in `docs/runbook.md`, "Incident drills (Task 10)". Blameless: d
 ```text
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 > terraform destroy
-(paste the "Destroy complete!" line)
+(paste the "Destroy complete!" line; compare the count with docs/evidence/task-16.md, "Resource counts")
 ```
 
 - [ ] EC2 console, **Instances**: no instance with the tag `Project = devop2` in the Running state
