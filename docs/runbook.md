@@ -9,7 +9,7 @@ The project uses temporary credentials from `aws login` (AWS CLI 2.32.0 or later
 ```powershell
 aws login --profile devop2        # opens the browser; sign in as devop2-admin
 $env:AWS_PROFILE = "devop2"       # applies to the current terminal
-aws sts get-caller-identity       # the Arn must end with user/devop2-admin, never root
+aws sts get-caller-identity --region ap-southeast-1   # the Arn must end with user/devop2-admin, never root
 ```
 
 The CLI refreshes the session for up to 12 hours. After that, run `aws login --profile devop2` again.
@@ -36,7 +36,7 @@ On the development machine, HTTP/2 downloads of the 180 MB AWS provider were abo
 2. `envs/dev`
 3. `envs/prod`
 
-Tear down in reverse order: `prod`, then `dev`. Keep `bootstrap/`, which costs a few cents per month.
+Tear down in reverse order: `prod`, then `dev`. Keep `bootstrap/`, which costs about 1 USD per month for the KMS key of the alert topic plus a few cents for the buckets (`docs/cost-estimate.md`, section 3). To stop the key charge when the project is closed for good, see "Delete the alerts key (Task 16)".
 
 ## Bootstrap and state migration (Task 2)
 
@@ -70,7 +70,7 @@ The state bucket cannot hold its own state before it exists, so the first apply 
    ```powershell
    terraform init -migrate-state -backend-config=backend.hcl
    terraform state list
-   aws s3 ls s3://<state-bucket-name>/bootstrap/
+   aws s3 ls s3://<state-bucket-name>/bootstrap/ --region ap-southeast-1
    ```
 
 6. When `terraform state list` shows the resources and the bucket contains `bootstrap/terraform.tfstate`, delete the local copies `terraform.tfstate` and `terraform.tfstate.backup` in `bootstrap/`. They are ignored by Git, but they still contain the full state.
@@ -204,7 +204,7 @@ If a crashed run leaves a stale lock, confirm that no Terraform process is still
 
 ## End-of-session checklist
 
-NAT gateways and load balancers are billed per hour, even when idle. At the end of every working session, destroy each environment you applied:
+NAT gateways and load balancers are billed per hour, even when idle. At the end of every working session, destroy each environment you applied. If CD deployments of dev are on, set the repository variable `DEV_AUTO_APPLY` to `false` first (see "CD deployments (Task 14)"); otherwise the next merge rebuilds dev. In a new terminal or after deleting `.terraform/`, run `terraform init -backend-config=backend.hcl` first (see "Backend configuration file"). Tear prod down with "Tear down prod (Task 11)", then dev:
 
 ```powershell
 Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
@@ -236,7 +236,7 @@ One-time setup on Windows: install the Session Manager plugin for the AWS CLI. T
 Start a session (sign in first, see the top of this runbook):
 
 ```powershell
-aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,HealthStatus]" --output table
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].Instances[].[InstanceId,AvailabilityZone,HealthStatus]" --output table --region ap-southeast-1
 aws ssm start-session --target <instance-id> --region ap-southeast-1
 ```
 
@@ -562,7 +562,7 @@ The console way is equal: Billing console, **Cost allocation tags**, **User-defi
 
 ### Remove the key
 
-The key costs 1 USD per month while it exists (ADR 0008). To remove it, remove the alert resources from `bootstrap/main.tf` and deploy the change, or use the KMS console: **Customer managed keys**, `alias/devop2-alerts`, **Key actions**, **Schedule key deletion**, 7 days. The key cannot be used while it waits, so alarm emails stop. **Cancel key deletion** during the 7 days restores it.
+The key costs 1 USD per month while it exists (ADR 0008), and it stays after the teardown of dev and prod, because `bootstrap/` keeps the alert topic. To stop the charge when the project is closed for good, follow "Delete the alerts key (Task 16)": it covers the console and the AWS CLI, the 7-day waiting period, how to cancel (a cancelled key must also be enabled again) and what stops working.
 
 ## Handling drift (Task 15)
 
@@ -645,3 +645,133 @@ The workflow never closes an issue: it cannot tell whether the cause was underst
 - `bootstrap/` is not checked: CI never reads its state (ADR 0005).
 
 ## Rollback (Task 16)
+
+Choose the smallest rollback that undoes the problem. The first two cases go through a pull request, the same path as every change, so the plan is reviewed before anything changes. The third case stops a deployment that is going wrong, and the fourth is a last resort for a damaged state. Commands marked **changes AWS** or **changes the state** are run by the engineer; every other command only reads.
+
+### An app release
+
+A release is the content of `app/`. Its version is a hash of the released files, and the key of the zip is `app/<env>/app-<version>.zip` (ADR 0004, Task 7). The files of an earlier commit therefore give the earlier version and the earlier key again.
+
+1. On GitHub, open the merged pull request that brought the bad release and click **Revert** near the bottom. GitHub opens a new pull request that reverts the merge commit ([GitHub docs, reverting a pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/reverting-a-pull-request), read 2026-12-22). If that pull request also changed files outside `app/` that must stay, restore only `app/` instead: in a new branch, `git restore --source=<last good commit> -- app`, commit, and open a pull request.
+2. Read the plan of the pull request (job summaries of `plan (dev)` and `plan (prod)`, Task 13). Expected: a new `module.release.aws_s3_object.app` whose key holds the earlier version, a new version of the launch template and a change of the Auto Scaling group, as in drill 3 of "Incident drills (Task 10)". Stop if anything else changes.
+3. Merge it. With `DEV_AUTO_APPLY` set to `true`, `deploy-dev` deploys dev, then `plan-prod` plans prod and `deploy-prod` waits for your approval (see "CD deployments (Task 14)"). From your machine instead, in `envs/<env>` after `terraform init -backend-config=backend.hcl`: `terraform plan -out=tfplan`, then `terraform apply tfplan` (**changes AWS**).
+4. The new launch template version starts an instance refresh with a minimum healthy percentage of 100, so the group launches the instances of the earlier release before it stops the others (Task 10). Follow it with `describe-instance-refreshes` (drill 3), then check that `curl.exe -s "http://$dns/"` shows the earlier `version`.
+
+Terraform removed the object of the earlier release when its key changed, so the deployment uploads the zip again from the reverted files; the noncurrent versions that the artifacts bucket keeps for 90 days are not needed for this.
+
+### An infrastructure change
+
+1. Revert the pull request on GitHub with **Revert**, as for a release. If the change was merged in several pull requests, revert them newest first.
+2. Read the plan of the revert pull request for dev and prod. A revert is not always an exact undo: a resource that the change replaced or deleted comes back as a new resource with a new ID, and data held in it does not come back. Stop and ask the tech lead if the plan deletes or replaces more than the change you want to undo.
+3. Merge and deploy it the same way as any change: CD, or from your machine as above (**changes AWS**).
+
+### A failed instance refresh
+
+Terraform starts the instance refresh but does not wait for it (`modules/compute/main.tf`), so a deployment can end with `Apply complete!` while the refresh fails afterwards, for example when new instances never pass the health check.
+
+See it:
+
+- Console: EC2 console, **Auto Scaling Groups**, select `devop2-<env>-app`, tab **Instance refresh**. The active refresh shows its status and status reason.
+- AWS CLI, read-only:
+
+  ```powershell
+  aws autoscaling describe-instance-refreshes --auto-scaling-group-name devop2-dev-app --max-records 1 --query "InstanceRefreshes[0].[Status,StatusReason,PercentageComplete,InstancesToUpdate]" --output table --region ap-southeast-1
+  aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table --region ap-southeast-1
+  ```
+
+  For the cause on a new instance, open a Session Manager session and read `sudo journalctl -t devop2-user-data --no-pager` (see "Connect to an app instance with Session Manager (Task 9)").
+
+Cancel it (**changes AWS**; the engineer runs it):
+
+- Console: tab **Instance refresh**, under **Active instance refresh**, **Actions**, **Cancel**, then **Confirm**. The status changes to **Cancelling**, then **Cancelled**.
+- AWS CLI:
+
+  ```powershell
+  aws autoscaling cancel-instance-refresh --auto-scaling-group-name devop2-dev-app --region ap-southeast-1
+  ```
+
+  The command prints the `InstanceRefreshId`. It fails with `ActiveInstanceRefreshNotFound` when no refresh is in progress. By default it waits for launches and terminations that are already under way.
+
+Cancelling stops the refresh but does not roll back the instances that it already replaced ([AWS CLI reference, `cancel-instance-refresh`](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/cancel-instance-refresh.html); [EC2 Auto Scaling User Guide, cancel an instance refresh](https://docs.aws.amazon.com/autoscaling/ec2/userguide/cancel-instance-refresh.html); both read 2026-12-22). Then roll the release back as in "An app release": the deployment of the revert starts a new refresh to the earlier version. AWS also offers a rollback of an instance refresh through its API, but it would move the group back to an earlier launch template version outside Terraform, and the code turns on no automatic rollback; the rollback through a pull request keeps the code and AWS equal.
+
+### State: restore an earlier version (last resort)
+
+The state bucket keeps every earlier version of a state object for 90 days after it stops being current (`modules/secure-bucket`, `noncurrent_version_expiration_days`; ADR 0002). Restoring one is a last resort, for a state that is damaged or lost, for example when Terraform can no longer read it. It is never the way to undo a change in AWS; use the cases above for that. The engineer does it together with the tech lead.
+
+**Risk:** the restored state describes AWS as it was when that version was written. A resource created after it is missing from the restored state, so the next plan wants to create it again, which fails on a name that already exists or creates a second copy that bills. A resource deleted after it is still in the restored state; the refresh of the next plan finds it missing and plans to create it again. Read the plan line by line before any deployment.
+
+Steps for dev; for prod use `prod/terraform.tfstate` and `envs/prod`. Sign in first. Nothing else may run Terraform at the same time: set `DEV_AUTO_APPLY` to `false`, and check **Actions** for a running CD or drift workflow.
+
+1. List the versions of the state object (read-only). `$bucket` is the name in `envs/dev/backend.hcl`:
+
+   ```powershell
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+   $bucket = "<state bucket name from backend.hcl>"
+   aws s3api list-object-versions --bucket $bucket --prefix dev/terraform.tfstate --query "Versions[?Key=='dev/terraform.tfstate'].[VersionId,LastModified,IsLatest,Size]" --output table --region ap-southeast-1
+   ```
+
+   The prefix also matches the lock object `dev/terraform.tfstate.tflock`; the query keeps the state object only. A state object deleted by mistake shows a delete marker under `DeleteMarkers` instead of a current version ([AWS CLI reference, `list-object-versions`](https://docs.aws.amazon.com/cli/latest/reference/s3api/list-object-versions.html), read 2026-12-22).
+
+2. Save a copy of the current version, then download the chosen earlier version (read-only for AWS; both files hold the full state in plain text, and `build/` is ignored by Git):
+
+   ```powershell
+   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate build\state-current.tfstate --region ap-southeast-1
+   aws s3api get-object --bucket $bucket --key dev/terraform.tfstate --version-id <VersionId> build\state-restore.tfstate --region ap-southeast-1
+   ```
+
+   `--version-id` needs `s3:GetObjectVersion` ([AWS CLI reference, `get-object`](https://docs.aws.amazon.com/cli/latest/reference/s3api/get-object.html), read 2026-12-22). `get-object` writes the bytes as they are; Terraform needs a state file in UTF-8 without a byte order mark, which a PowerShell pipe can break.
+
+3. With the tech lead, compare the two files: the resources, `serial` and `lineage`. Then write the earlier version as the current state (**changes the state**; the engineer runs it):
+
+   ```powershell
+   terraform init -backend-config=backend.hcl
+   terraform state push -force build\state-restore.tfstate
+   ```
+
+   `-force` is needed because the earlier version has a lower `serial` than the current state, and Terraform refuses such a push without it; `-force` also turns off the check of `lineage`, so compare the lineage yourself first ([Terraform docs, `terraform state push`](https://developer.hashicorp.com/terraform/cli/commands/state/push), read 2026-12-22). The bucket keeps the replaced version as a noncurrent version, so this step can be undone the same way with `build\state-current.tfstate`.
+
+4. `terraform plan` (read-only) and read it with the tech lead. Do not deploy a plan that creates resources which still exist in AWS; bringing them back into the state is a separate change that the tech lead plans and reviews.
+5. When the state is confirmed, delete `build\state-current.tfstate` and `build\state-restore.tfstate`.
+
+## Delete the alerts key (Task 16)
+
+The KMS key `alias/devop2-alerts` encrypts the alert topic `devop2-alerts` (ADR 0008). It stays after the cleanup of dev and prod, because `bootstrap/` keeps the topic. It costs 1 USD per month, prorated by the hour, and each of the first two automatic rotations adds 1 USD per month; a key that is scheduled for deletion costs nothing, and a key whose deletion is cancelled is billed as if it had never been scheduled ([AWS KMS pricing](https://aws.amazon.com/kms/pricing/), read 2026-12-22).
+
+Delete it only when the project is closed for good. If `bootstrap/` stays in use without alerts, the cleaner way is a reviewed change of `bootstrap/` that removes the alert resources, deployed like any change: Terraform then schedules the deletion with the 7-day window of `deletion_window_in_days`. That change also has to remove the references to the key and the topic in the `protect-bootstrap` policy, and the environments must stop looking up the topic by name for their alarms; the tech lead writes it.
+
+### What stops working
+
+- A key that waits for deletion cannot be used in any cryptographic operation, and after the waiting period KMS deletes the key and every alias that refers to it ([AWS CLI reference, `schedule-key-deletion`](https://docs.aws.amazon.com/cli/latest/reference/kms/schedule-key-deletion.html), read 2026-12-22). The topic encrypts every message with this key, so CloudWatch can no longer publish to `devop2-alerts`, and no alarm email arrives. What the alarm **History** shows then is to verify.
+- The next plan of `bootstrap/` no longer matches AWS. The AWS provider 6.75.0 treats a key in the state `PendingDeletion` as deleted (`internal/service/kms/key.go`, function `findKeyByID`), so the plan proposes a new `aws_kms_key.alerts` and the changes that follow from it, for example the alias and the topic (exact plan output to verify). Deploying that plan creates a new key, which bills again.
+- The deployment roles of CI cannot schedule or cancel anything here: `protect-bootstrap` denies `kms:ScheduleKeyDeletion` on this key (ADR 0006). The engineer signed in as `devop2-admin` can.
+
+### Schedule the deletion
+
+Console (**changes AWS**; the engineer does it), as in the [KMS Developer Guide, schedule key deletion](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys-scheduling-key-deletion.html) (read 2026-12-22): KMS console, Region `ap-southeast-1`, **Customer managed keys**, check the key with the alias `devop2-alerts`, **Key actions**, **Schedule key deletion**. Enter **Waiting period (in days)** `7`, check the confirmation box, then **Schedule deletion**. The key status changes to **Pending deletion**.
+
+AWS CLI. `schedule-key-deletion`, `cancel-key-deletion` and `enable-key` take the key ID or the key ARN, not the alias; `describe-key` also accepts the alias name, so it finds the key ID first (read-only):
+
+```powershell
+$keyId = aws kms describe-key --key-id alias/devop2-alerts --query "KeyMetadata.KeyId" --output text --region ap-southeast-1
+```
+
+Then (**changes AWS**; the engineer runs it):
+
+```powershell
+aws kms schedule-key-deletion --key-id $keyId --pending-window-in-days 7 --region ap-southeast-1
+```
+
+Expected output: `KeyState` `PendingDeletion`, `PendingWindowInDays` `7` and the `DeletionDate`. The waiting period is 7 to 30 days, and without `--pending-window-in-days` it is 30. The output holds the key ARN, which contains the account ID: do not paste it.
+
+Check (read-only): `aws kms describe-key --key-id $keyId --query "KeyMetadata.[KeyState,DeletionDate]" --output text --region ap-southeast-1` prints `PendingDeletion` and the date. CloudTrail records the scheduling and, after the waiting period, the deletion.
+
+### Cancel during the waiting period
+
+A cancelled deletion leaves the key in the state `Disabled`, so it must be enabled again before the topic can use it ([AWS CLI reference, `cancel-key-deletion`](https://docs.aws.amazon.com/cli/latest/reference/kms/cancel-key-deletion.html) and [`enable-key`](https://docs.aws.amazon.com/cli/latest/reference/kms/enable-key.html), read 2026-12-22). **Changes AWS**; the engineer runs it:
+
+```powershell
+aws kms cancel-key-deletion --key-id $keyId --region ap-southeast-1
+aws kms enable-key --key-id $keyId --region ap-southeast-1
+```
+
+In the console: **Key actions**, **Cancel key deletion**, then enable the key (the exact console labels are to verify). Afterwards `describe-key` shows `Enabled`. Run the alarm drill of "Alert topic and alarms (Task 12)" once to prove that the alarm emails arrive again.
