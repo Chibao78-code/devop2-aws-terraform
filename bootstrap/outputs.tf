@@ -27,3 +27,26 @@ output "ci_plan_role_arn" {
   value       = aws_iam_role.ci_plan.arn
   sensitive   = true
 }
+
+output "ci_apply_dev_role_arn" {
+  description = "ARN of the role devop2-ci-apply-dev. Contains the account ID. Store it only in the GitHub repository variable AWS_APPLY_DEV_ROLE_ARN."
+  value       = aws_iam_role.ci_apply["dev"].arn
+  sensitive   = true
+}
+
+output "ci_apply_prod_role_arn" {
+  description = "ARN of the role devop2-ci-apply-prod. Contains the account ID. Store it only in the GitHub repository variable AWS_APPLY_PROD_ROLE_ARN."
+  value       = aws_iam_role.ci_apply["prod"].arn
+  sensitive   = true
+}
+
+output "workload_boundary_policy_name" {
+  description = "Name of the permissions boundary for the roles that CI deployments create. envs/dev and envs/prod find the policy by this name."
+  value       = aws_iam_policy.workload_boundary.name
+}
+
+output "workload_boundary_policy_arn" {
+  description = "ARN of the permissions boundary devop2-workload-boundary. Contains the account ID: mask it before you paste it anywhere."
+  value       = aws_iam_policy.workload_boundary.arn
+  sensitive   = true
+}

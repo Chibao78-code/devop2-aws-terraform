@@ -334,3 +334,354 @@ resource "aws_iam_role_policies_exclusive" "ci_plan" {
     aws_iam_role_policy.ci_plan_deny_bootstrap_state.name,
   ]
 }
+
+# --- CI deployments (Task 14) -------------------------------------------------
+# One deployment role per environment. A deployment creates the instance role
+# of modules/app-iam, so the role needs some IAM write permissions. They are
+# limited to names that start with devop2-<env>-, and every role that a
+# deployment creates must carry the permissions boundary below, so a change
+# in the pipeline or in the Terraform code cannot create a role with more
+# rights than the boundary. See docs/adr/0006-ci-apply-roles-and-plan-encryption.md.
+
+locals {
+  ci_apply_environments = toset(["dev", "prod"])
+
+  # The environment that a deployment role must never touch.
+  other_environment = { dev = "prod", prod = "dev" }
+
+  iam_arn_prefix       = "arn:${local.partition}:iam::${local.account_id}"
+  artifacts_bucket_arn = "arn:${local.partition}:s3:::${module.artifacts_bucket.id}"
+  ssm_core_policy_arn  = "arn:${local.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+# The upper limit for every role that a deployment role creates. A role with
+# a boundary has only the permissions that both its own policies and the
+# boundary allow (IAM User Guide, "Permissions boundaries for IAM entities").
+# The boundary allows what the app role of modules/app-iam needs and nothing
+# more: Session Manager and reading releases. It has no IAM action, so a
+# role under it can never create or change another role.
+#
+# The first three statements are the actions of the AWS managed policy
+# AmazonSSMManagedInstanceCore, policy version v2, with Resource "*" as in
+# that policy (AWS managed policy reference,
+# https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html,
+# read 2026-12-22). The boundary grants nothing by itself; the app role still
+# gets these actions only from that managed policy.
+resource "aws_iam_policy" "workload_boundary" {
+  # checkov:skip=CKV_AWS_355: False positive. The check reads every aws_iam_policy as a policy that grants permissions; this one is only used as a permissions boundary, which grants nothing. Resource "*" copies AmazonSSMManagedInstanceCore, the policy that the app role really gets.
+  # checkov:skip=CKV_AWS_290: False positive, as for CKV_AWS_355. The write actions without constraints (ssm:PutInventory, ssm:UpdateInstanceInformation, ec2messages:*) are those of AmazonSSMManagedInstanceCore, which the SSM Agent needs.
+  # checkov:skip=CKV_AWS_288: False positive, as for CKV_AWS_355. ssm:GetParameter and ssm:GetParameters on "*" come from AmazonSSMManagedInstanceCore; the boundary only caps the app role, it does not add them.
+  name        = "devop2-workload-boundary"
+  description = "Permissions boundary for the roles that CI deployments create: Session Manager and reading app releases. No IAM action."
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "SystemsManagerCore"
+        Effect = "Allow"
+        Action = [
+          "ssm:DescribeAssociation",
+          "ssm:GetDeployablePatchSnapshotForInstance",
+          "ssm:GetDocument",
+          "ssm:DescribeDocument",
+          "ssm:GetManifest",
+          "ssm:GetParameter",
+          "ssm:GetParameters",
+          "ssm:ListAssociations",
+          "ssm:ListInstanceAssociations",
+          "ssm:PutInventory",
+          "ssm:PutComplianceItems",
+          "ssm:PutConfigurePackageResult",
+          "ssm:UpdateAssociationStatus",
+          "ssm:UpdateInstanceAssociationStatus",
+          "ssm:UpdateInstanceInformation",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "SessionManagerChannels"
+        Effect = "Allow"
+        Action = [
+          "ssmmessages:CreateControlChannel",
+          "ssmmessages:CreateDataChannel",
+          "ssmmessages:OpenControlChannel",
+          "ssmmessages:OpenDataChannel",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "Ec2Messages"
+        Effect = "Allow"
+        Action = [
+          "ec2messages:AcknowledgeMessage",
+          "ec2messages:DeleteMessage",
+          "ec2messages:FailMessage",
+          "ec2messages:GetEndpoint",
+          "ec2messages:GetMessages",
+          "ec2messages:SendReply",
+        ]
+        Resource = "*"
+      },
+      {
+        # The app role of each environment reads app/<env>/*, a part of this
+        # resource.
+        Sid      = "ReadAppReleases"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${local.artifacts_bucket_arn}/app/*"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role" "ci_apply" {
+  for_each = local.ci_apply_environments
+
+  name                 = "devop2-ci-apply-${each.key}"
+  description          = "GitHub Actions deployments of ${each.key}: PowerUserAccess, IAM limited to devop2-${each.key}-* roles with the workload boundary, and the state of ${each.key}."
+  max_session_duration = 3600
+
+  # Exactly one subject: a job that runs in the GitHub environment of the same
+  # name (GitHub OIDC reference, "Example subject claims"). The environment
+  # allows deployments from main only, and prod waits for a reviewer, so the
+  # token exists only for a reviewed deployment from main.
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "GitHubActionsDeployment${title(each.key)}"
+        Effect    = "Allow"
+        Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "${local.github_oidc_host}:aud" = "sts.amazonaws.com"
+            "${local.github_oidc_host}:sub" = "${var.github_oidc_subject_prefix}:environment:${each.key}"
+          }
+        }
+      },
+    ]
+  })
+}
+
+# All services except most of IAM, Organizations and Account (AWS managed
+# policy reference, PowerUserAccess, policy version v12, read 2026-12-22). Of
+# IAM it keeps iam:CreateServiceLinkedRole, iam:DeleteServiceLinkedRole and
+# iam:ListRoles, which the load balancer and Auto Scaling need.
+resource "aws_iam_role_policy_attachment" "ci_apply_power_user" {
+  for_each = local.ci_apply_environments
+
+  role       = aws_iam_role.ci_apply[each.key].name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/PowerUserAccess"
+}
+
+# The IAM calls of modules/app-iam and of data "aws_iam_policy", and nothing
+# else. Action names and condition keys from the Service Authorization
+# Reference, "Actions defined by AWS Identity and Access Management (IAM)"
+# (read 2026-12-22); the calls from the provider source, v6.75.0
+# (internal/service/iam/role.go and policy_data_source.go).
+resource "aws_iam_role_policy" "ci_apply_iam" {
+  for_each = local.ci_apply_environments
+
+  name = "manage-workload-roles"
+  role = aws_iam_role.ci_apply[each.key].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # iam:PermissionsBoundary is the boundary in the request for
+        # CreateRole and PutRolePermissionsBoundary, and the boundary that the
+        # role already has for the other actions. A role without the boundary
+        # cannot be created, given permissions or given a new trust policy.
+        Sid    = "ChangeRolesThatHaveTheBoundary"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole",
+          "iam:PutRolePermissionsBoundary",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:UpdateAssumeRolePolicy",
+        ]
+        Resource = "${local.iam_arn_prefix}:role/devop2-${each.key}-*"
+        Condition = {
+          StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn }
+        }
+      },
+      {
+        # The only managed policy that a deployment may attach.
+        Sid      = "AttachOnlyTheSystemsManagerPolicy"
+        Effect   = "Allow"
+        Action   = "iam:AttachRolePolicy"
+        Resource = "${local.iam_arn_prefix}:role/devop2-${each.key}-*"
+        Condition = {
+          StringEquals = {
+            "iam:PolicyARN"           = local.ssm_core_policy_arn
+            "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn
+          }
+        }
+      },
+      {
+        # Reads, tags and the removal of a role. Tags are needed because
+        # CreateRole with tags also checks iam:TagRole. None of these
+        # actions changes what a role may do.
+        Sid    = "ManageWorkloadRoles"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole",
+          "iam:GetRolePolicy",
+          "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies",
+          "iam:ListInstanceProfilesForRole",
+          "iam:ListRoleTags",
+          "iam:TagRole",
+          "iam:UntagRole",
+          "iam:UpdateRole",
+          "iam:UpdateRoleDescription",
+          "iam:DeleteRole",
+        ]
+        Resource = "${local.iam_arn_prefix}:role/devop2-${each.key}-*"
+      },
+      {
+        Sid    = "ManageWorkloadInstanceProfiles"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateInstanceProfile",
+          "iam:GetInstanceProfile",
+          "iam:ListInstanceProfileTags",
+          "iam:TagInstanceProfile",
+          "iam:UntagInstanceProfile",
+          "iam:AddRoleToInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile",
+          "iam:DeleteInstanceProfile",
+        ]
+        Resource = "${local.iam_arn_prefix}:instance-profile/devop2-${each.key}-*"
+      },
+      {
+        # AddRoleToInstanceProfile and the launch template pass the app role
+        # to EC2; no other service may receive it.
+        Sid      = "PassWorkloadRolesToEc2"
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = "${local.iam_arn_prefix}:role/devop2-${each.key}-*"
+        Condition = {
+          StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" }
+        }
+      },
+      {
+        # data "aws_iam_policy" of the roots reads the boundary, and the
+        # attachment refers to the managed policy.
+        Sid    = "ReadTheBoundaryAndTheSystemsManagerPolicy"
+        Effect = "Allow"
+        Action = [
+          "iam:GetPolicy",
+          "iam:GetPolicyVersion",
+          "iam:ListPolicyTags",
+        ]
+        Resource = [
+          aws_iam_policy.workload_boundary.arn,
+          local.ssm_core_policy_arn,
+        ]
+      },
+      {
+        # data "aws_iam_policy" finds the boundary by name with ListPolicies,
+        # an action without a resource type, so Resource must be "*".
+        Sid      = "FindPoliciesByName"
+        Effect   = "Allow"
+        Action   = "iam:ListPolicies"
+        Resource = "*"
+      },
+      {
+        # Explicit Deny wins over every Allow, also over a policy that someone
+        # might attach to this role later.
+        Sid      = "DenyBoundaryRemoval"
+        Effect   = "Deny"
+        Action   = "iam:DeleteRolePermissionsBoundary"
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyBoundaryChanges"
+        Effect = "Deny"
+        Action = [
+          "iam:CreatePolicyVersion",
+          "iam:DeletePolicy",
+          "iam:DeletePolicyVersion",
+          "iam:SetDefaultPolicyVersion",
+        ]
+        Resource = aws_iam_policy.workload_boundary.arn
+      },
+    ]
+  })
+}
+
+# The S3 backend permissions of a deployment (Terraform documentation, S3
+# backend, "S3 Bucket Permissions"): list the bucket, read and write the
+# state, and read, write and delete the lock object. PowerUserAccess already
+# allows all of S3, so the Allow statements only document the need; the Deny
+# statements are what keeps a role away from the bootstrap state and from
+# the state and releases of the other environment.
+resource "aws_iam_role_policy" "ci_apply_state" {
+  for_each = local.ci_apply_environments
+
+  name = "terraform-state"
+  role = aws_iam_role.ci_apply[each.key].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ListStateBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = [local.state_bucket_arn]
+      },
+      {
+        Sid      = "ReadAndWriteEnvironmentState"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = ["${local.state_bucket_arn}/${each.key}/terraform.tfstate"]
+      },
+      {
+        Sid      = "LockEnvironmentState"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = ["${local.state_bucket_arn}/${each.key}/terraform.tfstate.tflock"]
+      },
+      local.deny_bootstrap_state_statement,
+      {
+        Sid    = "DenyOtherEnvironment"
+        Effect = "Deny"
+        Action = [
+          "s3:GetObject",
+          "s3:GetObjectVersion",
+          "s3:PutObject",
+          "s3:DeleteObject",
+          "s3:DeleteObjectVersion",
+        ]
+        Resource = [
+          "${local.state_bucket_arn}/${local.other_environment[each.key]}/*",
+          "${local.artifacts_bucket_arn}/app/${local.other_environment[each.key]}/*",
+        ]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachments_exclusive" "ci_apply" {
+  for_each = local.ci_apply_environments
+
+  role_name   = aws_iam_role.ci_apply[each.key].name
+  policy_arns = [aws_iam_role_policy_attachment.ci_apply_power_user[each.key].policy_arn]
+}
+
+resource "aws_iam_role_policies_exclusive" "ci_apply" {
+  for_each = local.ci_apply_environments
+
+  role_name = aws_iam_role.ci_apply[each.key].name
+  policy_names = [
+    aws_iam_role_policy.ci_apply_iam[each.key].name,
+    aws_iam_role_policy.ci_apply_state[each.key].name,
+  ]
+}

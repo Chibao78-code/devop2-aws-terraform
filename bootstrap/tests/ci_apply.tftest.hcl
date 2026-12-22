@@ -1,0 +1,660 @@
+# The permissions boundary for workload roles and the two deployment roles of
+# CI, devop2-ci-apply-dev and devop2-ci-apply-prod (Task 14). The AWS
+# provider is mocked, so no credentials are needed. The random provider runs
+# for real.
+#
+# 123456789012 is the example account ID of the AWS documentation, not a real
+# account. The subject prefix is an example in the immutable format
+# repo:<owner>@<owner id>/<repo>@<repo id>
+# (https://docs.github.com/en/actions/reference/security/oidc).
+#
+# The actions of AmazonSSMManagedInstanceCore below come from the AWS managed
+# policy reference, policy version v2
+# (https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonSSMManagedInstanceCore.html,
+# read 2026-12-22).
+#
+# Templates with quotes inside ${ } are written with format() instead, because
+# the HCL parser of Checkov cannot read nested quotes.
+
+mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = {
+      account_id = "123456789012"
+    }
+  }
+
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+
+  mock_data "aws_region" {
+    defaults = {
+      region = "ap-southeast-1"
+    }
+  }
+
+  mock_resource "aws_sns_topic" {
+    defaults = {
+      arn = "arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"
+    }
+  }
+
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+    }
+  }
+
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/devop2-workload-boundary"
+    }
+  }
+}
+
+variables {
+  owner                      = "test-owner"
+  repository_url             = "https://github.com/example/devop2-aws-terraform"
+  budget_email               = "budget@example.com"
+  alert_email                = "alerts@example.com"
+  github_oidc_subject_prefix = "repo:example-owner@1000/example-repo@2000"
+}
+
+# --- Permissions boundary -----------------------------------------------------
+
+run "workload_boundary_allows_only_the_app_role_permissions" {
+  command = apply
+
+  assert {
+    condition     = aws_iam_policy.workload_boundary.name == "devop2-workload-boundary"
+    error_message = "The boundary policy must be named devop2-workload-boundary."
+  }
+
+  # No Deny, NotAction or NotResource: a boundary only sets the upper limit,
+  # and NotAction would allow everything that is not listed.
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
+      s.Effect == "Allow" && length(setsubtract(toset(keys(s)), toset(["Sid", "Effect", "Action", "Resource"]))) == 0
+    ])
+    error_message = "Every statement of the boundary must be a plain Allow with Sid, Effect, Action and Resource only."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : flatten([s.Action])
+      ])) == toset([
+      "ssm:DescribeAssociation",
+      "ssm:GetDeployablePatchSnapshotForInstance",
+      "ssm:GetDocument",
+      "ssm:DescribeDocument",
+      "ssm:GetManifest",
+      "ssm:GetParameter",
+      "ssm:GetParameters",
+      "ssm:ListAssociations",
+      "ssm:ListInstanceAssociations",
+      "ssm:PutInventory",
+      "ssm:PutComplianceItems",
+      "ssm:PutConfigurePackageResult",
+      "ssm:UpdateAssociationStatus",
+      "ssm:UpdateInstanceAssociationStatus",
+      "ssm:UpdateInstanceInformation",
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+      "ec2messages:AcknowledgeMessage",
+      "ec2messages:DeleteMessage",
+      "ec2messages:FailMessage",
+      "ec2messages:GetEndpoint",
+      "ec2messages:GetMessages",
+      "ec2messages:SendReply",
+      "s3:GetObject",
+    ])
+    error_message = "The boundary must allow exactly the actions of AmazonSSMManagedInstanceCore and s3:GetObject."
+  }
+
+  # A role under the boundary can never get an IAM permission, whatever
+  # policy is attached to it, so it cannot create or change another role.
+  assert {
+    condition = alltrue([
+      for a in flatten([for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : flatten([s.Action])]) :
+      !startswith(lower(a), "iam:") && !strcontains(a, "*") && !strcontains(a, "?")
+    ])
+    error_message = "The boundary must not allow any IAM action, and no action may contain a wildcard."
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
+      flatten([s.Resource]) if contains(flatten([s.Action]), "s3:GetObject")
+    ])) == toset(["arn:aws:s3:::${output.artifacts_bucket_name}/app/*"])
+    error_message = "The boundary must allow s3:GetObject only on <artifacts bucket>/app/*."
+  }
+
+  # The S3 statement holds s3:GetObject alone, so no other S3 action reaches
+  # the artifacts bucket through the boundary.
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
+      tolist(flatten([s.Action])) == tolist(["s3:GetObject"])
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "s3:")])
+    ])
+    error_message = "The S3 statement of the boundary must allow s3:GetObject and nothing else."
+  }
+
+  assert {
+    condition     = output.workload_boundary_policy_name == "devop2-workload-boundary" && output.workload_boundary_policy_arn == aws_iam_policy.workload_boundary.arn
+    error_message = "The outputs must give the name and the ARN of the boundary policy."
+  }
+}
+
+# --- Trust policies -----------------------------------------------------------
+
+run "apply_roles_trust_only_their_own_environment" {
+  command = apply
+
+  assert {
+    condition     = toset(keys(aws_iam_role.ci_apply)) == toset(["dev", "prod"])
+    error_message = "There must be one apply role for dev and one for prod."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role.ci_apply[env].name == "devop2-ci-apply-${env}" && aws_iam_role.ci_apply[env].max_session_duration == 3600
+    ])
+    error_message = "The apply roles must be named devop2-ci-apply-<env> and limit a session to 3600 seconds."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length(jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement) == 1
+    ])
+    error_message = "Each trust policy must have exactly one statement."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement :
+        s.Effect == "Allow" &&
+        s.Action == "sts:AssumeRoleWithWebIdentity" &&
+        s.Principal == { Federated = aws_iam_openid_connect_provider.github.arn } &&
+        length(setsubtract(toset(keys(s)), toset(["Sid", "Effect", "Principal", "Action", "Condition"]))) == 0
+      ]
+    ]))
+    error_message = "Each trust statement must allow sts:AssumeRoleWithWebIdentity to the GitHub OIDC provider only, without NotPrincipal or NotAction."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement :
+        keys(s.Condition) == ["StringEquals"] &&
+        toset(keys(s.Condition.StringEquals)) == toset([
+          "token.actions.githubusercontent.com:aud",
+          "token.actions.githubusercontent.com:sub",
+        ]) &&
+        s.Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+      ]
+    ]))
+    error_message = "Each trust policy must use StringEquals only, on aud = sts.amazonaws.com and sub."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement :
+        tolist(flatten([s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]])) == tolist([
+          "repo:example-owner@1000/example-repo@2000:environment:${env}",
+        ])
+      ]
+    ]))
+    error_message = "Each apply role must trust exactly one subject, <prefix>:environment:<env> of its own environment."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement : [
+          for v in flatten([s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]]) :
+          !strcontains(v, "*") && !strcontains(v, "?")
+        ]
+      ]
+    ]))
+    error_message = "No subject of an apply role may contain a wildcard."
+  }
+}
+
+# A job in the GitHub environment dev gets <prefix>:environment:dev. The prod
+# role must refuse it, and neither apply role may accept the subjects of the
+# plan role (pull requests and jobs on main without an environment).
+run "prod_role_refuses_the_dev_subject" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role.ci_apply["prod"].assume_role_policy).Statement :
+      !contains(flatten([s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]]), "repo:example-owner@1000/example-repo@2000:environment:dev")
+    ])
+    error_message = "The prod apply role must not trust the subject of the dev environment."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role.ci_apply["dev"].assume_role_policy).Statement :
+      !contains(flatten([s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]]), "repo:example-owner@1000/example-repo@2000:environment:prod")
+    ])
+    error_message = "The dev apply role must not trust the subject of the prod environment."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role.ci_apply[env].assume_role_policy).Statement : [
+          for v in flatten([s.Condition.StringEquals["token.actions.githubusercontent.com:sub"]]) :
+          !endswith(v, ":pull_request") && !strcontains(v, ":ref:")
+        ]
+      ]
+    ]))
+    error_message = "An apply role must not trust a pull request or a job without a GitHub environment."
+  }
+}
+
+# --- Managed and inline policies ----------------------------------------------
+
+run "apply_roles_have_power_user_access_and_exact_policy_lists" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role_policy_attachment.ci_apply_power_user[env].role == "devop2-ci-apply-${env}" &&
+      aws_iam_role_policy_attachment.ci_apply_power_user[env].policy_arn == "arn:aws:iam::aws:policy/PowerUserAccess"
+    ])
+    error_message = "Each apply role must have the AWS managed policy PowerUserAccess."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role_policy_attachments_exclusive.ci_apply[env].role_name == "devop2-ci-apply-${env}" &&
+      toset(aws_iam_role_policy_attachments_exclusive.ci_apply[env].policy_arns) == toset(["arn:aws:iam::aws:policy/PowerUserAccess"])
+    ])
+    error_message = "PowerUserAccess must be the only managed policy of each apply role."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role_policies_exclusive.ci_apply[env].role_name == "devop2-ci-apply-${env}" &&
+      toset(aws_iam_role_policies_exclusive.ci_apply[env].policy_names) == toset([
+        aws_iam_role_policy.ci_apply_iam[env].name,
+        aws_iam_role_policy.ci_apply_state[env].name,
+      ])
+    ])
+    error_message = "The IAM policy and the state policy must be the only inline policies of each apply role."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      aws_iam_role_policy.ci_apply_iam[env].role == "devop2-ci-apply-${env}" && aws_iam_role_policy.ci_apply_state[env].role == "devop2-ci-apply-${env}"
+    ])
+    error_message = "Each inline policy must belong to the apply role of its environment."
+  }
+}
+
+run "create_role_and_permission_changes_require_the_boundary" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : s
+        if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:CreateRole")
+      ]) == 1
+    ])
+    error_message = "Each IAM policy must allow iam:CreateRole in exactly one statement."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        tolist(flatten([s.Resource])) == tolist(["arn:aws:iam::123456789012:role/devop2-${env}-*"]) &&
+        keys(s.Condition) == ["StringEquals"] &&
+        s.Condition.StringEquals == { "iam:PermissionsBoundary" = aws_iam_policy.workload_boundary.arn }
+        if contains(flatten([s.Action]), "iam:CreateRole")
+      ]
+    ]))
+    error_message = "iam:CreateRole must be allowed only on role/devop2-<env>-* and only with iam:PermissionsBoundary equal to the boundary ARN."
+  }
+
+  # Every action that can give a role permissions or change who may assume
+  # it is allowed only on a role that has the boundary (for CreateRole and
+  # PutRolePermissionsBoundary: only with the boundary in the request).
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        try(s.Condition.StringEquals["iam:PermissionsBoundary"], "") == aws_iam_policy.workload_boundary.arn
+        if s.Effect == "Allow" && length(setintersection(toset(flatten([s.Action])), toset([
+          "iam:CreateRole",
+          "iam:PutRolePermissionsBoundary",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:UpdateAssumeRolePolicy",
+        ]))) > 0
+      ]
+    ]))
+    error_message = "Every statement that changes the permissions or the trust of a role must require the boundary."
+  }
+
+  # The same seven actions are all allowed somewhere; the module app-iam
+  # needs each of them to create, update and remove its role.
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length(setsubtract(toset([
+        "iam:CreateRole",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+        ]), toset(flatten([
+          for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : flatten([s.Action]) if s.Effect == "Allow"
+      ])))) == 0
+    ])
+    error_message = "Each IAM policy must allow the seven role permission actions, each under the boundary condition."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        tolist(flatten([s.Action])) == tolist(["iam:AttachRolePolicy"]) &&
+        s.Condition.StringEquals["iam:PolicyARN"] == "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")
+      ]
+    ]))
+    error_message = "iam:AttachRolePolicy must be alone in its statement and limited to AmazonSSMManagedInstanceCore with iam:PolicyARN."
+  }
+}
+
+run "boundary_cannot_be_removed_or_changed" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : s
+        if s.Effect == "Deny" && contains(flatten([s.Action]), "iam:DeleteRolePermissionsBoundary") && tolist(flatten([s.Resource])) == tolist(["*"]) && !can(s.Condition)
+      ]) == 1
+    ])
+    error_message = "Each IAM policy must deny iam:DeleteRolePermissionsBoundary on every role, without a condition."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : s
+        if s.Effect == "Deny" &&
+        length(setsubtract(toset(["iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"]), toset(flatten([s.Action])))) == 0 &&
+        contains(flatten([s.Resource]), aws_iam_policy.workload_boundary.arn) &&
+        !can(s.Condition)
+      ]) == 1
+    ])
+    error_message = "Each IAM policy must deny iam:CreatePolicyVersion, iam:DeletePolicy, iam:DeletePolicyVersion and iam:SetDefaultPolicyVersion on the boundary policy."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        length(setintersection(toset(flatten([s.Action])), toset([
+          "iam:DeleteRolePermissionsBoundary",
+          "iam:CreatePolicyVersion",
+          "iam:DeletePolicy",
+          "iam:DeletePolicyVersion",
+          "iam:SetDefaultPolicyVersion",
+        ]))) == 0
+        if s.Effect == "Allow"
+      ]
+    ]))
+    error_message = "No Allow statement may contain an action that removes or changes the boundary."
+  }
+}
+
+run "pass_role_only_to_ec2" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : s
+        if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:PassRole")
+      ]) == 1
+    ])
+    error_message = "Each IAM policy must allow iam:PassRole in exactly one statement."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        tolist(flatten([s.Action])) == tolist(["iam:PassRole"]) &&
+        tolist(flatten([s.Resource])) == tolist(["arn:aws:iam::123456789012:role/devop2-${env}-*"]) &&
+        s.Condition == { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } }
+        if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:PassRole")
+      ]
+    ]))
+    error_message = "iam:PassRole must be alone in its statement, on role/devop2-<env>-* only, and only with iam:PassedToService = ec2.amazonaws.com."
+  }
+}
+
+# IAM matches * in a resource against any characters. The patterns below
+# turn each allowed resource into a regular expression and try it on the
+# names that an apply role must never reach.
+run "iam_resources_stay_within_the_environment_prefix" {
+  command = apply
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : [
+          for r in flatten([s.Resource]) :
+          contains([
+            "arn:aws:iam::123456789012:role/devop2-${env}-*",
+            "arn:aws:iam::123456789012:instance-profile/devop2-${env}-*",
+            aws_iam_policy.workload_boundary.arn,
+            "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
+          ], r) || (r == "*" && tolist(flatten([s.Action])) == tolist(["iam:ListPolicies"]))
+        ]
+        if s.Effect == "Allow"
+      ]
+    ]))
+    error_message = "Allow statements may name only role/devop2-<env>-*, instance-profile/devop2-<env>-*, the boundary, AmazonSSMManagedInstanceCore, and * for iam:ListPolicies, which has no resource type."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : [
+          for r in flatten([s.Resource]) : [
+            for target in [
+              "arn:aws:iam::123456789012:role/devop2-ci-plan",
+              "arn:aws:iam::123456789012:role/devop2-ci-apply-dev",
+              "arn:aws:iam::123456789012:role/devop2-ci-apply-prod",
+              format("arn:aws:iam::123456789012:role/devop2-%s-app", { dev = "prod", prod = "dev" }[env]),
+              format("arn:aws:iam::123456789012:instance-profile/devop2-%s-app", { dev = "prod", prod = "dev" }[env]),
+            ] :
+            !can(regex(format("^%s$", replace(r, "*", ".*")), target))
+          ]
+          if r != "*"
+        ]
+        if s.Effect == "Allow"
+      ]
+    ]))
+    error_message = "No Allow resource of an apply role may match a CI role or a role or instance profile of the other environment."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement : [
+          for r in flatten([s.Resource]) : !strcontains(r, "devop2-ci-") && !strcontains(r, format("devop2-%s-", { dev = "prod", prod = "dev" }[env]))
+        ]
+      ]
+    ]))
+    error_message = "No resource of the IAM policy may name devop2-ci-* or the other environment."
+  }
+
+  # The role of the module app-iam, devop2-<env>-app, does match the resource
+  # of the CreateRole statement.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_iam[env].policy).Statement :
+        can(regex(format("^%s$", replace(one(flatten([s.Resource])), "*", ".*")), format("arn:aws:iam::123456789012:role/devop2-%s-app", env)))
+        if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:CreateRole")
+      ]
+    ]))
+    error_message = "The role prefix must match devop2-<env>-app, the role of the module app-iam."
+  }
+}
+
+# --- State --------------------------------------------------------------------
+
+run "state_access_only_for_the_own_environment" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      toset(flatten([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement : flatten([s.Resource]) if s.Effect == "Allow"
+        ])) == toset([
+        "arn:aws:s3:::${output.state_bucket_name}",
+        "arn:aws:s3:::${output.state_bucket_name}/${env}/terraform.tfstate",
+        "arn:aws:s3:::${output.state_bucket_name}/${env}/terraform.tfstate.tflock",
+      ])
+    ])
+    error_message = "The state policy may allow only the state bucket and the state and lock objects of its own environment."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement : [
+          for a in flatten([s.Action]) : contains(["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"], a)
+        ]
+        if s.Effect == "Allow"
+      ]
+    ]))
+    error_message = "The state policy may allow only s3:ListBucket, s3:GetObject, s3:PutObject and s3:DeleteObject."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      toset(flatten([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement :
+        flatten([s.Resource]) if s.Effect == "Allow" && contains(flatten([s.Action]), "s3:PutObject")
+        ])) == toset([
+        "arn:aws:s3:::${output.state_bucket_name}/${env}/terraform.tfstate",
+        "arn:aws:s3:::${output.state_bucket_name}/${env}/terraform.tfstate.tflock",
+      ])
+    ])
+    error_message = "s3:PutObject must cover exactly the state and the lock object of the own environment."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      toset(flatten([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement :
+        flatten([s.Resource]) if s.Effect == "Allow" && contains(flatten([s.Action]), "s3:DeleteObject")
+      ])) == toset(["arn:aws:s3:::${output.state_bucket_name}/${env}/terraform.tfstate.tflock"])
+    ])
+    error_message = "s3:DeleteObject must cover only the lock object of the own environment, never the state."
+  }
+
+  # PowerUserAccess allows s3:* on every bucket, so the Allow statements alone
+  # do not keep a role away from the other environment. Explicit Deny
+  # statements do.
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement : s
+        if s.Effect == "Deny" &&
+        contains(flatten([s.Resource]), "arn:aws:s3:::${output.state_bucket_name}/bootstrap/*") &&
+        length(setsubtract(toset(["s3:GetObject", "s3:GetObjectVersion"]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "Each state policy must deny s3:GetObject and s3:GetObjectVersion on <state bucket>/bootstrap/*."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in ["dev", "prod"] :
+      length([
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement : s
+        if s.Effect == "Deny" &&
+        length(setsubtract(toset([
+          format("arn:aws:s3:::%s/%s/*", output.state_bucket_name, { dev = "prod", prod = "dev" }[env]),
+          format("arn:aws:s3:::%s/app/%s/*", output.artifacts_bucket_name, { dev = "prod", prod = "dev" }[env]),
+        ]), toset(flatten([s.Resource])))) == 0 &&
+        length(setsubtract(toset(["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]), toset(flatten([s.Action])))) == 0
+      ]) == 1
+    ])
+    error_message = "Each state policy must deny reads, writes and deletes on the state and the releases of the other environment."
+  }
+
+  # The Deny statements never cover the own environment.
+  assert {
+    condition = alltrue(flatten([
+      for env in ["dev", "prod"] : [
+        for s in jsondecode(aws_iam_role_policy.ci_apply_state[env].policy).Statement : [
+          for r in flatten([s.Resource]) : !strcontains(r, "/${env}/")
+        ]
+        if s.Effect == "Deny"
+      ]
+    ]))
+    error_message = "No Deny statement of a state policy may cover the own environment."
+  }
+}
+
+# --- Outputs ------------------------------------------------------------------
+
+run "apply_role_outputs" {
+  command = apply
+
+  assert {
+    condition     = output.ci_apply_dev_role_arn == aws_iam_role.ci_apply["dev"].arn && output.ci_apply_prod_role_arn == aws_iam_role.ci_apply["prod"].arn
+    error_message = "The outputs must give the ARNs of the two apply roles."
+  }
+
+  assert {
+    condition     = issensitive(output.ci_apply_dev_role_arn) && issensitive(output.ci_apply_prod_role_arn) && issensitive(output.workload_boundary_policy_arn)
+    error_message = "The ARN outputs hold the account ID and must be sensitive."
+  }
+
+  assert {
+    condition     = !issensitive(output.workload_boundary_policy_name)
+    error_message = "The boundary name holds no account ID and stays readable."
+  }
+}
