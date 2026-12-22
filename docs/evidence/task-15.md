@@ -15,8 +15,8 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 The schedule works only after the branch is merged into `main`.
 
-- [ ] **Actions**, **Drift detection** (or the workflow name in `drift.yml`) is listed, with the daily schedule at 01:00 UTC and **Run workflow**
-- [ ] A first manual run on `main` with dev and prod torn down: both jobs end with success and the summary "skipped: state is empty"
+- [ ] **Actions**, **Drift detection** (the `name` in `.github/workflows/drift.yml`) is listed, with the daily schedule at 01:17 UTC (`cron: "17 1 * * *"`) and **Run workflow**
+- [ ] A first manual run on `main` with dev and prod torn down: both jobs end with success, and the job summaries read `skipped: dev has no state (state is empty), so there is nothing to compare. No plan, no issue.` and the same line with `prod`
 
 URL of the run:
 
@@ -45,10 +45,10 @@ URL of the run:
 
 3. **Actions**, drift workflow, **Run workflow** on `main`.
 
-- [ ] The dev job ends with success and reports drift; the prod job reports "skipped: state is empty"
+- [ ] The dev job ends with success and its summary shows the `Plan:` line and `Drift found. New issue: <URL>`; the prod job summary reads `skipped: prod has no state (state is empty), so there is nothing to compare. No plan, no issue.`
 - [ ] Issue `Drift detected: dev` exists, and its plan shows the tag change on the VPC
 - [ ] The issue text contains no 12-digit account ID (write here only "not found")
-- [ ] A second manual run adds a comment to the same issue instead of a new issue
+- [ ] A second manual run adds a comment to the same issue instead of a new issue; the dev job summary reads `Drift found. Comment added to the open issue #<number>.`
 
 URL of the issue:
 
@@ -57,7 +57,7 @@ URL of the issue:
 CloudTrail console, **Event history**, filter **Event name** = `CreateTags` (or the event that the learning note names), or:
 
 ```text
-> aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-results 5 --query "Events[].[EventTime,EventName,Username]" --output table
+> aws cloudtrail lookup-events --region ap-southeast-1 --lookup-attributes AttributeKey=EventName,AttributeValue=CreateTags --max-items 5 --query "Events[].[EventTime,EventName,Username]" --output table
 (paste the table)
 ```
 
@@ -75,7 +75,7 @@ Follow `docs/runbook.md`, "Handling drift (Task 15)". Revert the tag by deployin
 (paste the "Apply complete!" line)
 ```
 
-- [ ] A manual drift run on `main` reports "No drift" for dev
+- [ ] A manual drift run on `main` reports `No drift: the resources match the code on main.` in the summary of the dev job
 - [ ] The issue is still open after that run (the workflow never closes issues)
 - [ ] You close the issue by hand, with a comment that links the run
 
@@ -88,7 +88,7 @@ Follow `docs/runbook.md`, "Handling drift (Task 15)". Revert the tag by deployin
 
 - [ ] EC2 console, **Load balancers**: `devop2-dev-alb` is gone
 - [ ] VPC console, **NAT gateways**: no NAT gateway in the Available state
-- [ ] The next scheduled run shows "skipped: state is empty" for dev. URL:
+- [ ] The next scheduled run (01:17 UTC) shows `skipped: dev has no state (state is empty), so there is nothing to compare. No plan, no issue.` for dev. URL:
 
 ## Cost note
 

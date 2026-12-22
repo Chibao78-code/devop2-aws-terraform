@@ -8,7 +8,7 @@ As a DevOps engineer, I want the group to scale on request load, replace a faile
 
 ## Business problem
 
-- Problem 1: one server or one AZ failure takes the site down. Drill: terminate an instance; the site keeps answering from the other AZ, and the group replaces the instance.
+- Problem 1: one server or one AZ failure takes the site down. Drill: terminate an instance with the AWS CLI or in the EC2 console; the site keeps answering from the other AZ, and the group replaces the instance.
 - Problem 2: traffic spikes overload the server. A target tracking policy on `ALBRequestCountPerTarget` adds instances when the requests per instance rise, and removes them when the load is gone. A k6 load test shows both.
 - Problem 3: deployments cause downtime. An instance refresh with 100% minimum and 200% maximum healthy starts each new instance before it stops an old one. k6 reports 0% failed requests during a deploy.
 
@@ -31,8 +31,12 @@ As a DevOps engineer, I want the group to scale on request load, replace a faile
   - A check that every response has status 200, and a threshold on `http_req_failed` that fails the run when any request fails (threshold syntax to verify), so that the exit code of k6 shows the result of the deploy drill.
   - `scripts/check.ps1` does not run k6. The engineer runs the script first, during the drills.
 - `docs/runbook.md`, section "Incident drills (Task 10)":
+  - Every AWS CLI command in the section passes `--region ap-southeast-1`, so it works even when the profile has no Region.
   - Before the drills: check the vCPU quota `L-1216C47A`, because an instance refresh with 200% maximum can double the number of instances.
-  - Drill 1, instance failure: send one request per second; terminate one instance in the EC2 console; record the time when the target becomes unhealthy, when the group starts a replacement, and when the target group has 2 healthy targets again; count the failed requests.
+  - Drill 1, instance failure: send one request per second; terminate one instance with one of two methods. Both are valid drills; they test different paths and expect different results, so the engineer records which method was used:
+    - Method A, AWS CLI: `aws autoscaling terminate-instance-in-auto-scaling-group --instance-id <instance-id> --no-should-decrement-desired-capacity --region ap-southeast-1`. `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html)). This is a planned removal through the Auto Scaling API: the group deregisters the instance and waits for the deregistration delay (30 seconds) before it stops it. Expected: 0 or very few failed requests. The AWS documentation states the wait for scale-in events and does not name this API call, so the evidence records whether the target went `draining` before the instance stopped.
+    - Method B, EC2 console: **Instances**, select the instance, **Instance state**, **Terminate (delete) instance**. This is a crash from the point of view of the group and the load balancer: the load balancer keeps sending requests to the instance until 2 health checks fail (about 20 seconds with the settings of `modules/alb`). Expected: a few failed requests.
+    - With either method: record, in UTC, the termination, the target leaving (`draining` or `unhealthy`), the start of the replacement, and the time when the target group has 2 healthy targets again; count the failed requests. The engineer may run both methods one after the other, after 2 healthy targets are back.
   - Drill 2, scale out and in: run the "scale" profile; watch the desired capacity, the activity history of the group and the `RequestCountPerTarget` metric; after the run, wait for the scale-in. Target tracking scales in more gradually than it scales out ([AWS docs](https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-scaling-target-tracking.html)).
   - Drill 3, deploy under load: make the harmless change in `app/` that the learning note gives; start the "deploy" profile; plan and apply; follow the instance refresh in the console until it is Successful; check that every instance reports the new version; revert the change.
   - A postmortem template, blameless: Summary; Impact (duration, failed requests); Timeline, with the time zone; Detection; Root cause (for a drill: the injected fault); Resolution and recovery; What went well; What went wrong; Action items, each with an owner and a due date.
@@ -54,10 +58,10 @@ As a DevOps engineer, I want the group to scale on request load, replace a faile
 - [ ] `terraform test` in `envs/dev`: the scaling target is 60.
 - [ ] `scripts/loadtest.js` is ASCII only, uses LF line endings, and reads the base URL from an environment variable.
 - [ ] `docs/runbook.md` has the section "Incident drills (Task 10)" with the quota check, the three drills and the postmortem template.
-- [ ] Drill 1: after the engineer terminates an instance, the site keeps answering, the group launches a replacement, and the target group returns to 2 healthy targets. The evidence records the number of failed requests, if any.
+- [ ] Drill 1: after the engineer terminates an instance with the AWS CLI (method A, `terminate-instance-in-auto-scaling-group` with `--no-should-decrement-desired-capacity`) or in the EC2 console (method B), the site keeps answering, the group launches a replacement without a manual step, and the target group returns to 2 healthy targets. The evidence records the method used and the number of failed requests (expected: 0 or very few with method A, a few with method B).
 - [ ] Drill 2: the k6 "scale" run raises the desired capacity above 2, and after the run the group scales back in to 2. The activity history of the group shows both.
 - [ ] Drill 3: during the instance refresh, k6 reports `http_req_failed` of 0.00%, and every instance then reports the new version.
-- [ ] A postmortem for drill 1 is written in `docs/evidence/task-10.md` with the template from the runbook.
+- [ ] A postmortem for drill 1 is written in `docs/evidence/task-10.md` with the template from the runbook, and it names the method used.
 - [ ] Checkov reports no failed check.
 - [ ] At the end of the session, the engineer runs `terraform destroy` in `envs/dev`, and no instance with the tag `Project = devop2` is left running.
 
