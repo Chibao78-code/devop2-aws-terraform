@@ -7,6 +7,8 @@
       0. compare envs (dev, prod): when both exist, their top-level .tf and
          .tf.json files must be identical; terraform.tf may differ only in
          the backend key line, and each key must be <env>/terraform.tfstate
+      0b. markdown links: every relative link in a tracked .md file points to
+         a file or folder that Git tracks
       1. terraform fmt -check -recursive (repository root)
       2. For every Terraform directory (bootstrap, modules/*, envs/*):
          terraform init -backend=false, terraform validate,
@@ -234,6 +236,104 @@ if ((Test-Path -LiteralPath $devRoot -PathType Container) -and (Test-Path -Liter
 }
 else {
     Add-Result -Name 'compare envs (dev, prod): envs/prod does not exist yet' -Status 'SKIP'
+}
+
+# 0b. Relative links in Markdown files (Task 16). Every link to a local file
+# must point to a file that Git tracks, so the link also works on GitHub and
+# in CI, where files in .gitignore do not exist.
+function Get-BrokenMarkdownLink {
+    param([string[]]$TrackedFiles)
+    $tracked = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $folders = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($file in $TrackedFiles) {
+        [void]$tracked.Add($file)
+        $parts = $file.Split('/')
+        for ($i = 1; $i -lt $parts.Count; $i++) {
+            [void]$folders.Add(($parts[0..($i - 1)] -join '/'))
+        }
+    }
+    $broken = New-Object System.Collections.Generic.List[string]
+    foreach ($file in ($TrackedFiles | Where-Object { $_.EndsWith('.md') })) {
+        $fullPath = Join-Path $RepoRoot $file
+        if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+            continue
+        }
+        $baseDir = ''
+        if ($file.Contains('/')) {
+            $baseDir = $file.Substring(0, $file.LastIndexOf('/'))
+        }
+        $inFence = $false
+        $lineNumber = 0
+        foreach ($line in ([System.IO.File]::ReadAllText($fullPath).Replace("`r", '') -split "`n")) {
+            $lineNumber++
+            if ($line -match '^\s*(```|~~~)') {
+                $inFence = -not $inFence
+                continue
+            }
+            if ($inFence) {
+                continue
+            }
+            # Inline code can show link syntax without being a link.
+            $text = [regex]::Replace($line, '`[^`]*`', '')
+            foreach ($match in [regex]::Matches($text, '\]\(([^)\s]+)(\s+"[^"]*")?\)')) {
+                $target = $match.Groups[1].Value
+                # Skip URLs, in-page anchors and template placeholders such
+                # as <link>.
+                if ($target -match '^[a-zA-Z][a-zA-Z0-9+.-]*:' -or $target.StartsWith('#') -or $target.Contains('<')) {
+                    continue
+                }
+                $target = $target.Split('#')[0].Split('?')[0]
+                $target = [System.Uri]::UnescapeDataString($target)
+                if ($target.StartsWith('/')) {
+                    $segments = @($target.TrimStart('/').Split('/'))
+                }
+                elseif ($baseDir) {
+                    $segments = @($baseDir.Split('/')) + @($target.Split('/'))
+                }
+                else {
+                    $segments = @($target.Split('/'))
+                }
+                $stack = New-Object System.Collections.Generic.List[string]
+                $outside = $false
+                foreach ($segment in $segments) {
+                    if ($segment -eq '' -or $segment -eq '.') {
+                        continue
+                    }
+                    if ($segment -eq '..') {
+                        if ($stack.Count -eq 0) {
+                            $outside = $true
+                            break
+                        }
+                        $stack.RemoveAt($stack.Count - 1)
+                        continue
+                    }
+                    $stack.Add($segment)
+                }
+                $resolved = $stack -join '/'
+                if ($outside -or (-not $tracked.Contains($resolved) -and -not $folders.Contains($resolved) -and $resolved -ne '')) {
+                    $broken.Add("${file}:${lineNumber}: $($match.Groups[1].Value)")
+                }
+            }
+        }
+    }
+    return , $broken
+}
+
+if (Get-Command -Name 'git' -ErrorAction SilentlyContinue) {
+    Write-Host ''
+    Write-Host '==> markdown links' -ForegroundColor Cyan
+    $trackedFiles = @(git -C $RepoRoot ls-files)
+    $brokenLinks = Get-BrokenMarkdownLink -TrackedFiles $trackedFiles
+    if ($brokenLinks.Count -gt 0) {
+        foreach ($line in $brokenLinks) {
+            Write-Host "  $line" -ForegroundColor Red
+        }
+        Stop-WithFailure -Name 'markdown links' -ExitCode 1 -Message 'A relative link points to a file that Git does not track. Fix the path, or link to a tracked file.'
+    }
+    Add-Result -Name 'markdown links' -Status 'PASS'
+}
+else {
+    Add-Result -Name 'markdown links: git not found' -Status 'SKIP'
 }
 
 # 1-2. Terraform formatting, validation and tests.
