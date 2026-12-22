@@ -175,9 +175,11 @@ Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 $dns = terraform output -raw alb_dns_name
 $asg = terraform output -raw asg_name
 k6 version
-aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query "Quota.Value"
-aws ec2 describe-instance-types --instance-types t3.micro --query "InstanceTypes[0].VCpuInfo.DefaultVCpus"
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query "Quota.Value" --region ap-southeast-1
+aws ec2 describe-instance-types --instance-types t3.micro --query "InstanceTypes[0].VCpuInfo.DefaultVCpus" --region ap-southeast-1
 ```
+
+Every AWS CLI command in this section passes `--region ap-southeast-1`, so it works even when the `devop2` profile has no Region.
 
 - The quota `L-1216C47A` (running On-Demand Standard instances, counted in vCPUs) must cover twice `max_size`: an instance refresh may run 200% of the desired capacity. dev: up to 8 instances of t3.micro, so 8 times the vCPU count of the second command. Below that, ask for an increase first (Task 01) and skip drill 3 until it is granted.
 - Both targets of the target group are `healthy` (`docs/learning/task-09.md`, step 2).
@@ -186,12 +188,12 @@ Useful read-only commands during every drill:
 
 ```powershell
 # Instances of the group, their zone, lifecycle state and health
-aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names $asg --query "AutoScalingGroups[0].{Desired:DesiredCapacity,Min:MinSize,Max:MaxSize,Instances:Instances[].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]}" --output json
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names $asg --query "AutoScalingGroups[0].{Desired:DesiredCapacity,Min:MinSize,Max:MaxSize,Instances:Instances[].[InstanceId,AvailabilityZone,LifecycleState,HealthStatus]}" --output json --region ap-southeast-1
 # What the group did and why (newest first)
-aws autoscaling describe-scaling-activities --auto-scaling-group-name $asg --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table
+aws autoscaling describe-scaling-activities --auto-scaling-group-name $asg --max-items 10 --query "Activities[].[StartTime,StatusCode,Description]" --output table --region ap-southeast-1
 # Health of the targets in the load balancer
-$tg = aws elbv2 describe-target-groups --names devop2-dev-app --query "TargetGroups[0].TargetGroupArn" --output text
-aws elbv2 describe-target-health --target-group-arn $tg --query "TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]" --output table
+$tg = aws elbv2 describe-target-groups --names devop2-dev-app --query "TargetGroups[0].TargetGroupArn" --output text --region ap-southeast-1
+aws elbv2 describe-target-health --target-group-arn $tg --query "TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]" --output table --region ap-southeast-1
 ```
 
 `$tg` holds the account ID: do not paste it.
@@ -207,13 +209,17 @@ Goal: the site keeps answering from the other instance, and the group replaces t
    while ($true) { $c = curl.exe -s -o NUL -m 5 -w "%{http_code}" "http://$dns/"; "$((Get-Date).ToUniversalTime().ToString('HH:mm:ss')) $c" | Tee-Object -FilePath $log -Append; Start-Sleep -Seconds 1 }
    ```
 
-2. Terminal 2: pick one instance ID from the first command above, write down the UTC time, then **changes AWS**:
+2. Terminal 2: pick one instance ID from the first command above and write down the UTC time. Then inject the fault with one of two methods. Both are valid drills; record which one you used, because they test different paths and have different expected results (see "Expected").
 
-   ```powershell
-   aws autoscaling terminate-instance-in-auto-scaling-group --instance-id <instance-id> --no-should-decrement-desired-capacity
-   ```
+   - **Method A, AWS CLI** (**changes AWS**):
 
-   `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html), read 2026-12-22).
+     ```powershell
+     aws autoscaling terminate-instance-in-auto-scaling-group --instance-id <instance-id> --no-should-decrement-desired-capacity --region ap-southeast-1
+     ```
+
+     `--no-should-decrement-desired-capacity` keeps the desired capacity at 2, so the group launches a replacement ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/terminate-instance-in-auto-scaling-group.html), read 2026-12-22). This is a planned removal through the Auto Scaling API.
+
+   - **Method B, EC2 console** (**changes AWS**): **Instances**, select the instance, **Instance state**, **Terminate (delete) instance**. The group sees the instance go away and launches a replacement with the same desired capacity. This is a crash from the point of view of the group and the load balancer.
 
 3. Watch with the read-only commands. Record, in UTC: the termination request; the target `draining`; the activity `Launching a new EC2 instance`; the new target `initial`, then `healthy`; 2 healthy targets again.
 4. Stop the loop with Ctrl+C. Count the lines that are not `200`:
@@ -222,9 +228,11 @@ Goal: the site keeps answering from the other instance, and the group replaces t
    (Select-String -Path $log -Pattern " 200$" -NotMatch).Count
    ```
 
-Expected: 0 or very few failed requests. Through the Auto Scaling API the group deregisters the instance first and waits for the deregistration delay (30 seconds) before it stops it ([instance lifecycle](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-lifecycle.html)), so requests move to the other instance. For about 5 minutes one instance serves everything, then the replacement becomes healthy in the same zone as the lost one.
+Expected with method A: 0 or very few failed requests. Through the Auto Scaling API the group deregisters the instance first and waits for the deregistration delay (30 seconds) before it stops it ([instance lifecycle](https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-lifecycle.html); the page states this for scale-in, so record in the evidence whether the target went `draining` before the instance stopped), so requests move to the other instance.
 
-Harder variant: terminate the instance in the EC2 console (**Instances**, **Instance state**, **Terminate**) instead. This is a crash from the point of view of the load balancer: it keeps sending requests until 2 health checks fail (about 20 seconds with the settings of `modules/alb`), so a few requests can fail. Record the number either way.
+Expected with method B: a few failed requests are possible. The load balancer keeps sending requests to the instance until 2 health checks fail (about 20 seconds with the settings of `modules/alb`). Record the number either way.
+
+With both methods, for about 5 minutes one instance serves everything, then the replacement becomes healthy in the same zone as the lost one.
 
 Write the postmortem of this drill with the template below.
 
@@ -244,8 +252,8 @@ Goal: the target tracking policy raises the desired capacity above 2 under load,
 2. Terminal 2, every few minutes: the read-only commands above, and the policy with its alarms:
 
    ```powershell
-   aws autoscaling describe-policies --auto-scaling-group-name $asg --query "ScalingPolicies[].[PolicyName,PolicyType,TargetTrackingConfiguration.TargetValue,Alarms[].AlarmName]" --output json
-   aws cloudwatch describe-alarms --alarm-name-prefix "TargetTracking-$asg" --query "MetricAlarms[].[AlarmName,StateValue]" --output table
+   aws autoscaling describe-policies --auto-scaling-group-name $asg --query "ScalingPolicies[].[PolicyName,PolicyType,TargetTrackingConfiguration.TargetValue,Alarms[].AlarmName]" --output json --region ap-southeast-1
+   aws cloudwatch describe-alarms --alarm-name-prefix "TargetTracking-$asg" --query "MetricAlarms[].[AlarmName,StateValue]" --output table --region ap-southeast-1
    ```
 
    The CloudWatch console shows the metric: **Metrics**, `ApplicationELB`, **Per AppELB, per TG Metrics**, `RequestCountPerTarget` for `devop2-dev-app`, statistic Sum, period 1 minute.
@@ -282,7 +290,7 @@ Goal: k6 counts 0 failed requests while the instance refresh replaces every inst
    Terraform does not wait for the refresh. Follow it until `Status` is `Successful`:
 
    ```powershell
-   aws autoscaling describe-instance-refreshes --auto-scaling-group-name $asg --max-records 1 --query "InstanceRefreshes[0].[Status,StatusReason,PercentageComplete,InstancesToUpdate]" --output table
+   aws autoscaling describe-instance-refreshes --auto-scaling-group-name $asg --max-records 1 --query "InstanceRefreshes[0].[Status,StatusReason,PercentageComplete,InstancesToUpdate]" --output table --region ap-southeast-1
    ```
 
    ([AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/describe-instance-refreshes.html), read 2026-12-22.) Expected sequence: 2 new instances launch (4 in total), they become healthy targets, the refresh waits the warmup (240 seconds), then the 2 old targets go `draining` and the old instances terminate.
