@@ -59,3 +59,20 @@ variable "activate_cost_allocation_tags" {
   default     = false
   nullable    = false
 }
+
+variable "github_oidc_subject_prefix" {
+  type        = string
+  description = "Start of the sub claim in the GitHub Actions OIDC tokens of this repository, in the immutable format repo:<owner>@<owner ID>/<repository>@<repository ID>. The CI roles add the rest, for example :pull_request. The IDs are public (owner.id and id in https://api.github.com/repos/<owner>/<repository>) and change when the repository is renamed, transferred or created again."
+
+  validation {
+    # GitHub puts @ between a name and its ID because @ cannot appear in a
+    # user, organization or repository name
+    # (https://docs.github.com/en/actions/reference/security/oidc). Owner
+    # names hold letters, digits and hyphens; repository names may also hold
+    # dots and underscores. The pattern leaves no room for * or ?, the
+    # wildcards of IAM string conditions, nor for a claim after the
+    # repository.
+    condition     = can(regex("^repo:[A-Za-z0-9-]+@[0-9]+/[A-Za-z0-9._-]+@[0-9]+$", var.github_oidc_subject_prefix))
+    error_message = "github_oidc_subject_prefix must look like repo:<owner>@<owner ID>/<repository>@<repository ID>, for example repo:octo-org@123456/octo-repo@456789: digits only as IDs, no wildcard, nothing after the repository ID."
+  }
+}

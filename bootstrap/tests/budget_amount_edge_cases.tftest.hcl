@@ -6,7 +6,15 @@
 # ([0-9]*\.)?[0-9]+, so decimal amounts are valid:
 # https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_budgets_Spend.html
 
-mock_provider "aws" {}
+mock_provider "aws" {
+  # The policy ARN of the CI plan role (Task 13) is built from the partition,
+  # and the provider checks that the partition is aws or aws-<name>.
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
+}
 
 variables {
   owner          = "test-owner"

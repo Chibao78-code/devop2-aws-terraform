@@ -10,6 +10,14 @@ mock_provider "aws" {
       arn = "arn:aws:sns:ap-southeast-1:123456789012:devop2-alerts"
     }
   }
+
+  # The policy ARN of the CI plan role (Task 13) is built from the partition,
+  # and the provider checks that the partition is aws or aws-<name>.
+  mock_data "aws_partition" {
+    defaults = {
+      partition = "aws"
+    }
+  }
 }
 
 variables {

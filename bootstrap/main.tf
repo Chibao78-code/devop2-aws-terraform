@@ -178,3 +178,127 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.budget_email]
   }
 }
+
+# --- CI with GitHub Actions OIDC (Task 13) ------------------------------------
+# GitHub Actions gets short-lived AWS credentials in exchange for the OIDC
+# token of the job, so no access key is stored in GitHub. IAM trusts the token
+# only for the subjects listed in each role. See
+# docs/adr/0005-github-oidc-for-ci.md.
+
+locals {
+  github_oidc_host = "token.actions.githubusercontent.com"
+
+  # The two subjects of jobs that only read: pull requests, and jobs on main
+  # that run without a GitHub environment (GitHub OIDC reference, "Example
+  # subject claims"). A job in a GitHub environment, a tag, another branch or
+  # another repository gets a different sub and cannot use this role.
+  ci_plan_subjects = [
+    "${var.github_oidc_subject_prefix}:pull_request",
+    "${var.github_oidc_subject_prefix}:ref:refs/heads/main",
+  ]
+
+  # State objects of the roots that CI plans. With use_lockfile the lock is
+  # the object <key>.tflock next to the state.
+  ci_state_keys    = ["dev/terraform.tfstate", "prod/terraform.tfstate"]
+  state_bucket_arn = "arn:${local.partition}:s3:::${module.state_bucket.id}"
+  ci_state_arns    = [for key in local.ci_state_keys : "${local.state_bucket_arn}/${key}"]
+  ci_lock_arns     = [for key in local.ci_state_keys : "${local.state_bucket_arn}/${key}.tflock"]
+}
+
+# No thumbprint_list: it is optional in provider 6.75.0, and for GitHub AWS
+# validates the certificate with its own trusted root CAs and ignores any
+# thumbprint (provider documentation of aws_iam_openid_connect_provider,
+# v6.75.0).
+resource "aws_iam_openid_connect_provider" "github" {
+  url = "https://${local.github_oidc_host}"
+
+  # The audience that aws-actions/configure-aws-credentials asks for by
+  # default.
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+resource "aws_iam_role" "ci_plan" {
+  name                 = "devop2-ci-plan"
+  description          = "GitHub Actions plans of dev and prod: read-only access, plus the lock objects of their state."
+  max_session_duration = 3600
+
+  # StringEquals with a list matches any one of the listed values exactly. No
+  # StringLike and no wildcard: a token matches only if its sub is one of the
+  # two subjects, character for character.
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "GitHubActionsPlanJobs"
+        Effect    = "Allow"
+        Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "${local.github_oidc_host}:aud" = "sts.amazonaws.com"
+            "${local.github_oidc_host}:sub" = local.ci_plan_subjects
+          }
+        }
+      },
+    ]
+  })
+}
+
+# Read access to the resources and data sources that a plan refreshes, in
+# every service (AWS managed policy reference, ReadOnlyAccess).
+resource "aws_iam_role_policy_attachment" "ci_plan_read_only" {
+  role       = aws_iam_role.ci_plan.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/ReadOnlyAccess"
+}
+
+# The S3 backend permissions of a plan (Terraform documentation, S3 backend,
+# "S3 Bucket Permissions"): list the bucket, read the state, and read, write
+# and delete the lock object. No s3:PutObject on the state: a plan never
+# writes it. ReadOnlyAccess already grants the reads; they are listed here so
+# the role keeps them if that policy changes.
+#
+# No KMS statement: the bucket encrypts with the AWS managed key aws/s3, whose
+# key policy lets every principal of the account use it through S3 (the same
+# reasoning as modules/app-iam). The first CI run confirms it.
+resource "aws_iam_role_policy" "ci_plan_state" {
+  name = "terraform-state-lock"
+  role = aws_iam_role.ci_plan.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ListStateBucket"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket"]
+        Resource = [local.state_bucket_arn]
+      },
+      {
+        Sid      = "ReadEnvironmentState"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = local.ci_state_arns
+      },
+      {
+        Sid      = "LockEnvironmentState"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = local.ci_lock_arns
+      },
+    ]
+  })
+}
+
+# The role keeps only the policies named here. A policy attached by hand in
+# the console shows up in the next plan and is removed by the next
+# deployment (provider documentation, aws_iam_role_policy_attachments_exclusive
+# and aws_iam_role_policies_exclusive, v6.75.0).
+resource "aws_iam_role_policy_attachments_exclusive" "ci_plan" {
+  role_name   = aws_iam_role.ci_plan.name
+  policy_arns = [aws_iam_role_policy_attachment.ci_plan_read_only.policy_arn]
+}
+
+resource "aws_iam_role_policies_exclusive" "ci_plan" {
+  role_name    = aws_iam_role.ci_plan.name
+  policy_names = [aws_iam_role_policy.ci_plan_state.name]
+}
