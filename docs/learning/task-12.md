@@ -180,7 +180,7 @@ terraform plan -var="activate_cost_allocation_tags=true" -out=tfplan
 terraform apply tfplan
 ```
 
-Mong đợi: `Plan: 2 to add, 0 to change, 0 to destroy.` Sau đó, mọi lần plan bootstrap phải có cùng `-var`, hoặc bạn thêm dòng `activate_cost_allocation_tags = true` vào `bootstrap/terraform.tfvars` và commit; nếu không, plan sau sẽ gỡ hai resource này. Nếu AWS chưa thấy tag, lệnh deploy báo lỗi; chờ thêm rồi chạy lại.
+Mong đợi: `Plan: 2 to add, 0 to change, 0 to destroy.` Sau đó, mọi lần plan bootstrap phải có cùng `-var`; nếu không, plan sau sẽ gỡ hai resource này. Đừng ghi `activate_cost_allocation_tags = true` vào `bootstrap/terraform.tfvars`: `terraform test` đọc file đó, nên run `cost_allocation_tags_are_off_by_default` trong `bootstrap/tests/alerts.tftest.hcl` sẽ fail và job `checks` đỏ (đã thử trên máy ngày 2026-12-22). Vì vậy cách 2 (console) đơn giản hơn. Nếu AWS chưa thấy tag, lệnh deploy báo lỗi; chờ thêm rồi chạy lại.
 
 Cách 2, console: Billing console, **Cost allocation tags**, **User-defined cost allocation tags**, chọn `Project` và `Environment`, **Activate**. Chọn cách này thì để công tắc ở `false`.
 

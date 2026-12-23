@@ -159,7 +159,7 @@ After the resume, the group may replace the drill instance, because it marked it
 
 ## Cost allocation tags
 
-About 24 hours after the first apply that used the tags, run in `bootstrap/` (the variable stays set in this terminal, or set it in `terraform.tfvars` as the learning note says):
+About 24 hours after the first apply that used the tags, run in `bootstrap/` (pass `-var="activate_cost_allocation_tags=true"`; do not set it in `terraform.tfvars`, because `terraform test` reads that file and the check `checks` then fails). Or activate the tags in the Billing console and leave this block empty:
 
 ```text
 > terraform plan -var="activate_cost_allocation_tags=true" -out=tfplan
