@@ -33,6 +33,8 @@ backend.hcl
 docs/plan.md
 # Session handoff notes for AI agents. Also kept on this machine only.
 docs/handoff.md
+# The owner's personal step-by-step guide. Kept on this machine only.
+docs/owner-steps.md
 
 # --- Build output ------------------------------------------------------------
 build/

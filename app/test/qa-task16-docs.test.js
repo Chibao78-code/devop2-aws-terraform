@@ -36,7 +36,7 @@ function lines(text) {
 // Folders and files that .gitignore keeps out of the repository, so they do
 // not exist in CI or on GitHub.
 const ignoredNames = new Set(['.git', '.terraform', 'build', 'node_modules', '.idea']);
-const ignoredFiles = new Set(['docs/plan.md', 'docs/handoff.md']);
+const ignoredFiles = new Set(['docs/plan.md', 'docs/handoff.md', 'docs/owner-steps.md']);
 
 function walk(relativeDir, predicate, out = []) {
   const absolute = path.join(repoRoot, relativeDir);
