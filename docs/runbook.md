@@ -199,7 +199,7 @@ While the prod state is empty, a push to `main` makes `plan-prod` write "skipped
 
 ## Verify state locking (Task 2)
 
-1. Terminal 1, in `bootstrap/`: `terraform apply`. Leave it waiting at the "Enter a value" prompt; Terraform holds the lock while it waits.
+1. Terminal 1, in `bootstrap/`: `terraform apply -var="monthly_budget_usd=25"`. Leave it waiting at the "Enter a value" prompt; Terraform holds the lock while it waits. The `-var` gives the plan one in-place change of the budget amount: without a change, a bootstrap that is already deployed prints `No changes.` and exits without a prompt, so it would not hold the lock. Answering `no` in step 4 changes nothing in AWS.
 2. Terminal 2, in `bootstrap/`: `terraform plan`. It fails with `Error acquiring the state lock` and shows the lock ID and who holds it.
 3. The bucket now contains `bootstrap/terraform.tfstate.tflock`.
 4. Answer `no` in terminal 1. Terraform releases the lock and deletes the `.tflock` object.
@@ -560,7 +560,7 @@ terraform plan -var="activate_cost_allocation_tags=true" -out=tfplan
 terraform apply tfplan
 ```
 
-Expected plan: `Plan: 2 to add, 0 to change, 0 to destroy.` (`aws_ce_cost_allocation_tag.this["Environment"]` and `["Project"]`). If AWS does not list a tag yet, the deployment fails (exact error to verify); wait and try again. The Billing console, **Cost allocation tags**, then shows both as Active. Pass the same `-var` in every later plan of `bootstrap/`, or set `activate_cost_allocation_tags = true` in `bootstrap/terraform.tfvars`; without it the next plan removes the two resources (whether AWS then sets the tags back to Inactive: to verify).
+Expected plan: `Plan: 2 to add, 0 to change, 0 to destroy.` (`aws_ce_cost_allocation_tag.this["Environment"]` and `["Project"]`). If AWS does not list a tag yet, the deployment fails (exact error to verify); wait and try again. The Billing console, **Cost allocation tags**, then shows both as Active. Pass the same `-var` in every later plan of `bootstrap/`; without it the next plan removes the two resources (whether AWS then sets the tags back to Inactive: to verify). Do not set `activate_cost_allocation_tags = true` in `bootstrap/terraform.tfvars`: `terraform test` reads that file, so the run `cost_allocation_tags_are_off_by_default` of `bootstrap/tests/alerts.tftest.hcl` fails and the check `checks` turns red (tried locally on 2026-12-22). Because of this, the console way below is the simpler choice.
 
 The console way is equal: Billing console, **Cost allocation tags**, **User-defined cost allocation tags**, select `Project` and `Environment`, **Activate**. Pick one way. With the console way, leave `activate_cost_allocation_tags` at `false`, so Terraform does not manage the tags.
 

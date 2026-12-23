@@ -128,7 +128,7 @@ Quota này là số vCPU tối đa cho máy On-Demand loại thường (t3 thu�
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region ap-southeast-1 --query "Quota.Value"
 ```
 
-Prod có tối đa 6 máy t3.small (12 vCPU), dev có tối đa 4 máy t3.micro (8 vCPU), và khi cập nhật app thì ASG tạm bật thêm máy mới trước khi tắt máy cũ. Nếu kết quả nhỏ hơn 16, xin tăng lên 32. Việc xin tăng miễn phí và thường được duyệt trong vài giờ:
+Prod có tối đa 6 máy t3.small (12 vCPU), dev có tối đa 4 máy t3.micro (8 vCPU), và khi cập nhật app thì ASG tạm bật thêm máy mới trước khi tắt máy cũ, tới 200% số máy đang chạy. Nếu kết quả nhỏ hơn 32, xin tăng lên 32 (prod ở mức tối đa 6 máy cần tới 12 máy t3.small, tức 24 vCPU, trong lúc cập nhật). Việc xin tăng miễn phí và thường được duyệt trong vài giờ:
 
 ```powershell
 aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-1216C47A --desired-value 32 --region ap-southeast-1
