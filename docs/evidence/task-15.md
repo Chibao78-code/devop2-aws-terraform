@@ -22,15 +22,16 @@ URL of the run:
 
 ## Drift drill
 
-1. Apply dev (`docs/runbook.md`, "End-of-session checklist" for the teardown later):
+1. Have dev deployed (`docs/runbook.md`, "End-of-session checklist" for the teardown later). Either paste the URL of the CD run whose `deploy-dev` built it, or deploy it from your machine:
 
 ```text
+(CD run that deployed dev, if any: URL)
 > Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
 > terraform init -backend-config=backend.hcl
 > terraform plan -out=tfplan
-(paste the "Plan:" line)
+(paste the "Plan:" line; after a CD deployment it reads "No changes.")
 > terraform apply tfplan
-(paste the "Apply complete!" line)
+(paste the "Apply complete!" line, or "not run: no changes")
 ```
 
 2. In the VPC console, change the value of the tag `Owner` on `devop2-dev-vpc` (or the change that `docs/learning/task-15.md` gives).
