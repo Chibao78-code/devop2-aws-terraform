@@ -172,7 +172,7 @@ Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh
 
 AWS chỉ liệt kê một tag do bạn tự đặt để kích hoạt sau khi đã thấy tag đó trên resource, tối đa 24 giờ sau lần deploy đầu có tag ([tài liệu provider `aws_ce_cost_allocation_tag`, v6.75.0](https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/ce_cost_allocation_tag)). Bootstrap đã gắn `Project` và `Environment` lên bucket từ Task 2, nên có thể AWS đã thấy hai tag này từ trước.
 
-Cách 1, Terraform (đề xuất, vì thay đổi nằm trong code):
+Cách 1, Terraform (thay đổi nằm trong code, nhưng mọi lần plan bootstrap sau đó phải nhớ thêm `-var`):
 
 ```powershell
 Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\bootstrap"
@@ -182,7 +182,7 @@ terraform apply tfplan
 
 Mong đợi: `Plan: 2 to add, 0 to change, 0 to destroy.` Sau đó, mọi lần plan bootstrap phải có cùng `-var`; nếu không, plan sau sẽ gỡ hai resource này. Đừng ghi `activate_cost_allocation_tags = true` vào `bootstrap/terraform.tfvars`: `terraform test` đọc file đó, nên run `cost_allocation_tags_are_off_by_default` trong `bootstrap/tests/alerts.tftest.hcl` sẽ fail và job `checks` đỏ (đã thử trên máy ngày 2026-12-22). Vì vậy cách 2 (console) đơn giản hơn. Nếu AWS chưa thấy tag, lệnh deploy báo lỗi; chờ thêm rồi chạy lại.
 
-Cách 2, console: Billing console, **Cost allocation tags**, **User-defined cost allocation tags**, chọn `Project` và `Environment`, **Activate**. Chọn cách này thì để công tắc ở `false`.
+Cách 2, console (đề xuất, vì các lần plan bootstrap sau không cần thêm gì): Billing console, **Cost allocation tags**, **User-defined cost allocation tags**, chọn `Project` và `Environment`, **Activate**. Chọn cách này thì để công tắc ở `false`.
 
 Kiểm: Billing console, **Cost allocation tags**: `Project` và `Environment` ở trạng thái **Active**.
 

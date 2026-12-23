@@ -1,7 +1,9 @@
 # Non-secret settings for the bootstrap layer.
 # The emails come from the TF_VAR_budget_email and TF_VAR_alert_email
-# environment variables. activate_cost_allocation_tags stays false (its
-# default) until AWS lists the tags; see docs/learning/task-12.md.
+# environment variables. Never set activate_cost_allocation_tags here:
+# terraform test reads this file, and the bootstrap tests expect false. Switch
+# the tags on in the Billing console, or with -var on every bootstrap plan; see
+# docs/runbook.md, "Activate the cost allocation tags".
 
 owner = "Dinh Chi Bao"
 

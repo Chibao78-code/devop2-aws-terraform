@@ -91,7 +91,7 @@ How to read it (Billing and Cost Management console, **Cost Explorer**):
 1. Date range: the months of the project. Granularity: **Monthly**.
 2. **Group by**: **Tag**, `Environment`.
 3. **Filters**: **Tag** `Project` = `devop2`. Leave out credits: **Charge type**, exclude **Credit** (filter and value names to verify in the console; the budget also excludes credits, `include_credit = false` in `bootstrap/main.tf`).
-4. Costs from before the tags were activated as cost allocation tags (Task 12) show under "No tag key"; activation applies from then on, not to earlier costs (to verify on the first report). Cost Explorer shows the cost of a day on the next day (to verify).
+4. Costs from before the tags were activated as cost allocation tags (Task 12) show under "No tag key"; activation applies from then on, not to earlier costs (to verify on the first report). The `Project` filter of step 3 leaves those untagged costs out, so read the column "No tag key" and the column "Total before credits" from a second report with the same grouping and no `Project` filter. Cost Explorer shows the cost of a day on the next day (to verify).
 5. Copy the totals below. Mask nothing: these numbers hold no account ID.
 
 | Month | bootstrap | dev | prod | No tag key | Total before credits | Credits used | Charged |
