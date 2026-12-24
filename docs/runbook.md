@@ -126,7 +126,7 @@ Both are variables, not secrets: neither is a credential. The role ARN contains 
 
 If the job fails:
 
-- `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the `sub` of the token matches neither subject of the trust policy. Compare the trust policy (IAM console, role `devop2-ci-plan`, **Trust relationships**) with `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`; the owner ID and repository ID change when the repository is renamed, transferred or created again.
+- `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the `sub` of the token matches neither subject of the trust policy. Compare the trust policy (IAM console, role `devop2-ci-plan`, **Trust relationships**) with `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`; the prefix holds the owner and repository names and IDs, so it changes when the repository is renamed (repository name), transferred (owner name and owner ID) or created again (repository ID).
 - `Error acquiring the state lock` after 60 seconds: another run holds the lock of that environment, or a cancelled run left it. Wait for the other run, or remove a stale lock as described in "Verify state locking".
 - `AccessDenied` during the plan: the read is not covered by `ReadOnlyAccess`. Note the action from the error and tell the tech lead; do not widen the role by hand, because the exclusive policy resources remove any policy that is not in the code.
 

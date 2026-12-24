@@ -62,7 +62,7 @@ variable "activate_cost_allocation_tags" {
 
 variable "github_oidc_subject_prefix" {
   type        = string
-  description = "Start of the sub claim in the GitHub Actions OIDC tokens of this repository, in the immutable format repo:<owner>@<owner ID>/<repository>@<repository ID>. The CI roles add the rest, for example :pull_request. The IDs are public (owner.id and id in https://api.github.com/repos/<owner>/<repository>) and change when the repository is renamed, transferred or created again."
+  description = "Start of the sub claim in the GitHub Actions OIDC tokens of this repository, in the immutable format repo:<owner>@<owner ID>/<repository>@<repository ID>. The CI roles add the rest, for example :pull_request. The IDs are public (owner.id and id in https://api.github.com/repos/<owner>/<repository>) and never change; the prefix also holds the names, so it changes when the repository is renamed (repository name), transferred (owner name and owner ID) or created again (repository ID)."
 
   validation {
     # GitHub puts @ between a name and its ID because @ cannot appear in a
