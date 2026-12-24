@@ -123,11 +123,10 @@ backend "s3" {
   key          = "prod/terraform.tfstate"
   region       = "ap-southeast-1"
   use_lockfile = true
-  encrypt      = true
 }
 ```
 
-Backend vẫn là cấu hình từng phần: tên bucket đến từ `backend.hcl` lúc `terraform init`, như dev.
+Backend vẫn là cấu hình từng phần: tên bucket đến từ `backend.hcl` lúc `terraform init`, như dev. Khối này không có `encrypt` (cập nhật sau rà soát ngày 2026-12-24): state bucket tự mã hóa bằng SSE-KMS với key `aws/s3`, còn `encrypt = true` mà không có `kms_key_id` sẽ làm Terraform gửi `AES256` và ghi đè cách mã hóa đó (ADR 0002, mục "Update 2026-12-24").
 
 `envs/prod/terraform.tfvars`: các giá trị khác dev là `environment = "prod"`, dải IP `10.20.x`, `single_nat_gateway = false`, `alb_deletion_protection = true`, `instance_type = "t3.small"`, `asg_max_size = 6`, `requests_per_target = 500`. `region`, `owner`, `repository_url`, `azs`, `app_port`, `asg_min_size` giống dev.
 

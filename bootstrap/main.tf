@@ -275,9 +275,10 @@ resource "aws_iam_role_policy_attachment" "ci_plan_read_only" {
 # writes it. ReadOnlyAccess already grants the reads; they are listed here so
 # the role keeps them if that policy changes.
 #
-# No KMS statement: the bucket encrypts with the AWS managed key aws/s3, whose
-# key policy lets every principal of the account use it through S3 (the same
-# reasoning as modules/app-iam). The first CI run confirms it.
+# No KMS statement: the backends send no encryption header, so the state and
+# lock objects get the bucket default, SSE-KMS with the AWS managed key
+# aws/s3, whose key policy lets every principal of the account use it through
+# S3 (the same reasoning as modules/app-iam). The first CI run confirms it.
 resource "aws_iam_role_policy" "ci_plan_state" {
   name = "terraform-state-lock"
   role = aws_iam_role.ci_plan.name

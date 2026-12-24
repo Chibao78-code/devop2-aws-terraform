@@ -101,7 +101,7 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 
 **Chặn HTTP bằng bucket policy.** Điều kiện `aws:SecureTransport = "false"` đúng khi request đi qua HTTP thường. Statement `Deny` với điều kiện này làm mọi request không mã hóa đường truyền bị từ chối, kể cả từ admin.
 
-**SSE-KMS với key `aws/s3` và Bucket Key.** Object được mã hóa bằng KMS key do AWS quản lý, không tốn phí key. Bucket Key giảm số lần gọi KMS (mỗi lần gọi đều tính tiền) bằng cách dùng một key trung gian ở mức bucket.
+**SSE-KMS với key `aws/s3` và Bucket Key.** Object được mã hóa bằng KMS key do AWS quản lý, không tốn phí key. Bucket Key giảm số lần gọi KMS (mỗi lần gọi đều tính tiền) bằng cách dùng một key trung gian ở mức bucket. Cập nhật sau rà soát ngày 2026-12-24: khối `backend "s3"` không đặt `encrypt = true`, vì khi không có `kms_key_id`, Terraform gửi header `AES256` với file state và file lock, và header đó ghi đè cách mã hóa mặc định của bucket bằng SSE-S3. Không có header, S3 dùng SSE-KMS mặc định của bucket cho cả state (ADR 0002, mục "Update 2026-12-24").
 
 **Budget và credit.** Mặc định AWS Budgets trừ credit vào chi phí. Bạn còn $200 credit nên chi phí hiện gần $0, và budget sẽ không bao giờ báo. `cost_types { include_credit = false }` làm budget tính trên chi phí thật trước khi trừ credit. ACTUAL 80% báo khi đã tiêu $16; FORECASTED 100% báo khi AWS dự đoán cả tháng sẽ vượt $20.
 

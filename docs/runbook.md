@@ -82,7 +82,9 @@ The state bucket cannot hold its own state before it exists, so the first apply 
 
 ## Backend configuration file (Task 2)
 
-The `backend "s3"` blocks in `bootstrap/terraform.tf` and `envs/*/terraform.tf` set `key`, `region`, `use_lockfile` and `encrypt`, but not `bucket`. A backend block cannot read variables, and the bucket name differs between accounts, so it is passed at `terraform init` time instead. Terraform calls this a partial backend configuration.
+The `backend "s3"` blocks in `bootstrap/terraform.tf` and `envs/*/terraform.tf` set `key`, `region` and `use_lockfile`, but not `bucket`. A backend block cannot read variables, and the bucket name differs between accounts, so it is passed at `terraform init` time instead. Terraform calls this a partial backend configuration.
+
+The blocks set no `encrypt` and no `kms_key_id` on purpose. The state bucket encrypts every new object with SSE-KMS, the AWS managed key `aws/s3` and S3 Bucket Keys by default (`modules/secure-bucket`). With `encrypt = true` and no `kms_key_id`, Terraform sends `x-amz-server-side-encryption: AES256` with the state and lock objects, which overrides that default with SSE-S3 (ADR 0002, "Update 2026-12-24"). Without the argument, S3 applies the bucket default. After the state move, `docs/evidence/task-16.md`, "State encryption check", reads the encryption of the state object with `aws s3api head-object`: `ServerSideEncryption` must be `aws:kms` and `BucketKeyEnabled` `true`.
 
 Create a file named `backend.hcl` in each root folder that uses the S3 backend (`bootstrap/` after the migration, `envs/dev`, `envs/prod`). It has one line:
 

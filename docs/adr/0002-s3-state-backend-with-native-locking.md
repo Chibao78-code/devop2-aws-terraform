@@ -43,3 +43,7 @@ The state store must:
 
 - [Terraform S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3): `use_lockfile`, DynamoDB deprecation, required IAM permissions
 - [HCSEC-2026-64: Security Update Regarding HashiCorp CI Systems](https://discuss.hashicorp.com/t/hcsec-2026-64-security-update-regarding-hashicorp-ci-systems/78875)
+
+## Update 2026-12-24
+
+The decision "Set `encrypt = true` in every backend block" is withdrawn; the rest of this ADR stands. With `encrypt = true` and no `kms_key_id`, the Terraform 1.17 backend sends `x-amz-server-side-encryption: AES256` with every state and lock object (source of Terraform v1.17.3, `internal/backend/remote-state/s3/client.go`, `put()` and `lockWithFile()`, read 2026-12-24). That header overrides the bucket default, so the state would be stored with SSE-S3 instead of the SSE-KMS with the AWS managed key and Bucket Keys that this ADR describes. The backend blocks of `bootstrap/`, `envs/dev` and `envs/prod` now set no encryption argument, and S3 encrypts the state and lock objects with the bucket default. A `kms_key_id` was not chosen, because it would put a key ARN, which holds the account ID, into the backend configuration. `app/test/backend-config.test.js` checks that no backend block sets `encrypt` or `kms_key_id`.

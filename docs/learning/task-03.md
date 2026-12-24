@@ -150,7 +150,7 @@ Trong mô tả PR, ghi `Closes #<số issue của Task 3>`. Job `checks` phải 
 
 `envs/dev/main.tf`: `local.name_prefix = "devop2-${var.environment}"` cho ra `devop2-dev`. Mọi module sau này dùng chung tiền tố này, nên tên resource luôn theo quy tắc `devop2-<env>-<thành phần>`.
 
-`envs/dev/terraform.tf`: backend `s3` với `key = "dev/terraform.tfstate"`, `use_lockfile = true` để khóa state, `encrypt = true` để mã hóa. Tên bucket không có trong khối này; nó đến từ `backend.hcl` lúc `terraform init -backend-config=backend.hcl`. `scripts/check.ps1` chạy `terraform init -backend=false`, nên việc kiểm tra trên máy và trên CI không cần tên bucket.
+`envs/dev/terraform.tf`: backend `s3` với `key = "dev/terraform.tfstate"` và `use_lockfile = true` để khóa state. Khối này không có `encrypt` (cập nhật sau rà soát ngày 2026-12-24): state bucket tự mã hóa mọi object mới bằng SSE-KMS với key `aws/s3` và Bucket Key; còn `encrypt = true` mà không có `kms_key_id` thì Terraform gửi header `AES256` (SSE-S3) với file state và file lock, ghi đè cách mã hóa mặc định của bucket (ADR 0002, mục "Update 2026-12-24"). Tên bucket không có trong khối này; nó đến từ `backend.hcl` lúc `terraform init -backend-config=backend.hcl`. `scripts/check.ps1` chạy `terraform init -backend=false`, nên việc kiểm tra trên máy và trên CI không cần tên bucket.
 
 `envs/dev/tests/dev.tftest.hcl`: 7 assertion kiểm tra CIDR của VPC, số subnet, `environment = "dev"`, thứ tự AZ, dải IP của public subnet, tiền tố tên `devop2-dev` và các output của root.
 
