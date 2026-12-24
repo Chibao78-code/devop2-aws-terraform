@@ -13,6 +13,7 @@ variables {
   alb_arn_suffix          = "app/devop2-dev-alb/0123456789abcdef"
   target_group_arn_suffix = "targetgroup/devop2-dev-app/fedcba9876543210"
   asg_name                = "devop2-dev-app"
+  min_healthy_hosts       = 2
 }
 
 run "four_alarms_on_the_right_metrics" {
@@ -24,17 +25,19 @@ run "four_alarms_on_the_right_metrics" {
   }
 
   assert {
-    condition     = toset(keys(aws_cloudwatch_metric_alarm.this)) == toset(["unhealthy_hosts", "target_5xx", "elb_5xx", "cpu_high"])
-    error_message = "The alarms must be unhealthy_hosts, target_5xx, elb_5xx and cpu_high."
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.this)) == toset(["low_healthy_hosts", "target_5xx", "elb_5xx", "cpu_high"])
+    error_message = "The alarms must be low_healthy_hosts, target_5xx, elb_5xx and cpu_high."
   }
 
+  # Maximum over the load balancer nodes: the alarm fires only when every
+  # node sees fewer healthy targets than the minimum.
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].namespace == "AWS/ApplicationELB" &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].metric_name == "UnHealthyHostCount" &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].statistic == "Maximum"
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].namespace == "AWS/ApplicationELB" &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].metric_name == "HealthyHostCount" &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].statistic == "Maximum"
     )
-    error_message = "unhealthy_hosts must watch the Maximum of AWS/ApplicationELB UnHealthyHostCount."
+    error_message = "low_healthy_hosts must watch the Maximum of AWS/ApplicationELB HealthyHostCount."
   }
 
   assert {
@@ -69,11 +72,11 @@ run "dimensions_use_the_inputs" {
   command = plan
 
   assert {
-    condition = aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].dimensions == tomap({
+    condition = aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].dimensions == tomap({
       TargetGroup  = "targetgroup/devop2-dev-app/fedcba9876543210"
       LoadBalancer = "app/devop2-dev-alb/0123456789abcdef"
     })
-    error_message = "unhealthy_hosts must use exactly the TargetGroup and LoadBalancer dimensions from the inputs."
+    error_message = "low_healthy_hosts must use exactly the TargetGroup and LoadBalancer dimensions from the inputs."
   }
 
   assert {
@@ -134,12 +137,12 @@ run "names_thresholds_and_missing_data" {
 
   assert {
     condition = output.alarm_names == {
-      unhealthy_hosts = "devop2-dev-unhealthy-hosts"
-      target_5xx      = "devop2-dev-target-5xx"
-      elb_5xx         = "devop2-dev-elb-5xx"
-      cpu_high        = "devop2-dev-cpu-high"
+      low_healthy_hosts = "devop2-dev-low-healthy-hosts"
+      target_5xx        = "devop2-dev-target-5xx"
+      elb_5xx           = "devop2-dev-elb-5xx"
+      cpu_high          = "devop2-dev-cpu-high"
     }
-    error_message = "The alarms must be named <name_prefix>-unhealthy-hosts, -target-5xx, -elb-5xx and -cpu-high, and alarm_names must map the keys to them."
+    error_message = "The alarms must be named <name_prefix>-low-healthy-hosts, -target-5xx, -elb-5xx and -cpu-high, and alarm_names must map the keys to them."
   }
 
   assert {
@@ -151,10 +154,18 @@ run "names_thresholds_and_missing_data" {
   # responses, so a missing point means "no errors".
   assert {
     condition = alltrue([
-      for k in ["unhealthy_hosts", "target_5xx", "elb_5xx"] :
+      for k in ["target_5xx", "elb_5xx"] :
       aws_cloudwatch_metric_alarm.this[k].treat_missing_data == "notBreaching"
     ])
-    error_message = "The three count alarms must use treat_missing_data = notBreaching."
+    error_message = "The two 5XX alarms must use treat_missing_data = notBreaching."
+  }
+
+  # HealthyHostCount is reported only while targets are registered. Missing
+  # data is not "healthy", and treating it as breaching would turn an idle
+  # or torn-down environment into an ALARM.
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].treat_missing_data == "missing"
+    error_message = "low_healthy_hosts must use treat_missing_data = missing."
   }
 
   assert {
@@ -163,17 +174,25 @@ run "names_thresholds_and_missing_data" {
   }
 
   assert {
-    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.this : a.comparison_operator == "GreaterThanOrEqualToThreshold"])
-    error_message = "Every alarm must fire when the metric reaches its threshold."
+    condition     = aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].comparison_operator == "LessThanThreshold"
+    error_message = "low_healthy_hosts must fire when fewer targets than the minimum are healthy (LessThanThreshold)."
+  }
+
+  assert {
+    condition = alltrue([
+      for k in ["target_5xx", "elb_5xx", "cpu_high"] :
+      aws_cloudwatch_metric_alarm.this[k].comparison_operator == "GreaterThanOrEqualToThreshold"
+    ])
+    error_message = "The 5XX and CPU alarms must fire when the metric reaches its threshold."
   }
 
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].threshold == 1 &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].period == 60 &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].evaluation_periods == 2
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].threshold == 2 &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].period == 60 &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].evaluation_periods == 2
     )
-    error_message = "unhealthy_hosts must default to at least 1 unhealthy target for 2 periods of 60 seconds."
+    error_message = "low_healthy_hosts must fire below min_healthy_hosts healthy targets for 2 periods of 60 seconds by default."
   }
 
   assert {
@@ -194,6 +213,16 @@ run "names_thresholds_and_missing_data" {
     )
     error_message = "cpu_high must default to an average of at least 80 percent for 2 periods of 300 seconds (basic monitoring)."
   }
+
+  # Root module tests read the threshold and the operator from the output.
+  assert {
+    condition = (
+      output.alarms["low_healthy_hosts"].threshold == 2 &&
+      output.alarms["low_healthy_hosts"].comparison_operator == "LessThanThreshold" &&
+      output.alarms["low_healthy_hosts"].treat_missing_data == "missing"
+    )
+    error_message = "The alarms output must give the threshold, the comparison operator and treat_missing_data of each alarm."
+  }
 }
 
 # Values other than the defaults, so hard-coded numbers fail.
@@ -201,26 +230,26 @@ run "custom_thresholds_reach_the_alarms" {
   command = plan
 
   variables {
-    name_prefix                        = "devop2-prod"
-    asg_name                           = "devop2-prod-app"
-    unhealthy_hosts_threshold          = 2
-    unhealthy_hosts_evaluation_periods = 3
-    target_5xx_threshold               = 10
-    elb_5xx_threshold                  = 20
-    error_5xx_evaluation_periods       = 2
-    alb_period_seconds                 = 120
-    cpu_high_threshold_percent         = 90
-    cpu_period_seconds                 = 600
-    cpu_evaluation_periods             = 3
+    name_prefix                          = "devop2-prod"
+    asg_name                             = "devop2-prod-app"
+    min_healthy_hosts                    = 3
+    low_healthy_hosts_evaluation_periods = 3
+    target_5xx_threshold                 = 10
+    elb_5xx_threshold                    = 20
+    error_5xx_evaluation_periods         = 2
+    alb_period_seconds                   = 120
+    cpu_high_threshold_percent           = 90
+    cpu_period_seconds                   = 600
+    cpu_evaluation_periods               = 3
   }
 
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].threshold == 2 &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].evaluation_periods == 3 &&
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].period == 120
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].threshold == 3 &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].evaluation_periods == 3 &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].period == 120
     )
-    error_message = "The unhealthy hosts inputs must reach the unhealthy_hosts alarm."
+    error_message = "min_healthy_hosts, low_healthy_hosts_evaluation_periods and alb_period_seconds must reach the low_healthy_hosts alarm."
   }
 
   assert {
@@ -301,14 +330,38 @@ run "rejects_empty_name_prefix" {
   expect_failures = [var.name_prefix]
 }
 
-run "rejects_zero_unhealthy_hosts_threshold" {
+# With a minimum of 0, HealthyHostCount < 0 could never be true.
+run "rejects_min_healthy_hosts_of_0" {
   command = plan
 
   variables {
-    unhealthy_hosts_threshold = 0
+    min_healthy_hosts = 0
   }
 
-  expect_failures = [var.unhealthy_hosts_threshold]
+  expect_failures = [var.min_healthy_hosts]
+}
+
+run "rejects_fractional_min_healthy_hosts" {
+  command = plan
+
+  variables {
+    min_healthy_hosts = 1.5
+  }
+
+  expect_failures = [var.min_healthy_hosts]
+}
+
+run "accepts_min_healthy_hosts_of_1" {
+  command = plan
+
+  variables {
+    min_healthy_hosts = 1
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].threshold == 1
+    error_message = "A minimum of 1 healthy target must be accepted."
+  }
 }
 
 run "rejects_fractional_5xx_threshold" {
@@ -378,13 +431,13 @@ run "rejects_zero_evaluation_periods" {
   command = plan
 
   variables {
-    unhealthy_hosts_evaluation_periods = 0
-    error_5xx_evaluation_periods       = 0
-    cpu_evaluation_periods             = 0
+    low_healthy_hosts_evaluation_periods = 0
+    error_5xx_evaluation_periods         = 0
+    cpu_evaluation_periods               = 0
   }
 
   expect_failures = [
-    var.unhealthy_hosts_evaluation_periods,
+    var.low_healthy_hosts_evaluation_periods,
     var.error_5xx_evaluation_periods,
     var.cpu_evaluation_periods,
   ]

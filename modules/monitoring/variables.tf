@@ -1,6 +1,6 @@
 variable "name_prefix" {
   type        = string
-  description = "Prefix for the alarm names, for example devop2-dev. The alarms are <name_prefix>-unhealthy-hosts, -target-5xx, -elb-5xx and -cpu-high."
+  description = "Prefix for the alarm names, for example devop2-dev. The alarms are <name_prefix>-low-healthy-hosts, -target-5xx, -elb-5xx and -cpu-high."
 
   validation {
     condition     = can(regex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$", var.name_prefix))
@@ -48,25 +48,24 @@ variable "asg_name" {
   }
 }
 
-variable "unhealthy_hosts_threshold" {
+variable "min_healthy_hosts" {
   type        = number
-  description = "Number of unhealthy targets in the target group that starts the unhealthy-hosts alarm."
-  default     = 1
+  description = "Smallest number of healthy targets that the environment must keep, normally min_size of the Auto Scaling Group. The low-healthy-hosts alarm fires when fewer targets than this pass the health check."
 
   validation {
-    condition     = var.unhealthy_hosts_threshold >= 1 && floor(var.unhealthy_hosts_threshold) == var.unhealthy_hosts_threshold
-    error_message = "unhealthy_hosts_threshold must be a whole number of at least 1."
+    condition     = var.min_healthy_hosts >= 1 && floor(var.min_healthy_hosts) == var.min_healthy_hosts
+    error_message = "min_healthy_hosts must be a whole number of at least 1."
   }
 }
 
-variable "unhealthy_hosts_evaluation_periods" {
+variable "low_healthy_hosts_evaluation_periods" {
   type        = number
-  description = "Number of periods in a row with unhealthy targets before the unhealthy-hosts alarm fires."
+  description = "Number of periods in a row with fewer than min_healthy_hosts healthy targets before the low-healthy-hosts alarm fires."
   default     = 2
 
   validation {
-    condition     = var.unhealthy_hosts_evaluation_periods >= 1 && floor(var.unhealthy_hosts_evaluation_periods) == var.unhealthy_hosts_evaluation_periods
-    error_message = "unhealthy_hosts_evaluation_periods must be a whole number of at least 1."
+    condition     = var.low_healthy_hosts_evaluation_periods >= 1 && floor(var.low_healthy_hosts_evaluation_periods) == var.low_healthy_hosts_evaluation_periods
+    error_message = "low_healthy_hosts_evaluation_periods must be a whole number of at least 1."
   }
 }
 

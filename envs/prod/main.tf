@@ -130,7 +130,9 @@ data "aws_sns_topic" "alerts" {
 }
 
 # Four alarms on the load balancer, the target group and the instances. Each
-# one emails the team through the topic on ALARM and again on OK.
+# one emails the team through the topic on ALARM and again on OK. The site
+# needs at least asg_min_size healthy targets; fewer starts the
+# low-healthy-hosts alarm.
 module "monitoring" {
   source = "../../modules/monitoring"
 
@@ -139,4 +141,5 @@ module "monitoring" {
   alb_arn_suffix          = module.alb.alb_arn_suffix
   target_group_arn_suffix = module.alb.target_group_arn_suffix
   asg_name                = module.compute.asg_name
+  min_healthy_hosts       = var.asg_min_size
 }

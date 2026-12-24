@@ -13,6 +13,7 @@ variables {
   alb_arn_suffix          = "app/devop2-dev-alb/0123456789abcdef"
   target_group_arn_suffix = "targetgroup/devop2-dev-app/fedcba9876543210"
   asg_name                = "devop2-dev-app"
+  min_healthy_hosts       = 2
 }
 
 # Every alarm watches exactly one metric of one namespace through
@@ -33,7 +34,7 @@ run "qa_alarms_use_a_single_metric_and_a_plain_statistic" {
   # it splits the metric per zone, and the alarm would only see one zone.
   assert {
     condition = alltrue([
-      for k in ["unhealthy_hosts", "target_5xx", "elb_5xx"] :
+      for k in ["low_healthy_hosts", "target_5xx", "elb_5xx"] :
       !contains(keys(aws_cloudwatch_metric_alarm.this[k].dimensions), "AvailabilityZone")
     ])
     error_message = "The load balancer alarms must not filter by AvailabilityZone."
@@ -175,16 +176,16 @@ run "qa_rejects_negative_and_fractional_thresholds" {
   command = plan
 
   variables {
-    unhealthy_hosts_threshold          = -1
-    elb_5xx_threshold                  = 1.5
-    unhealthy_hosts_evaluation_periods = 1.5
-    cpu_evaluation_periods             = -2
+    min_healthy_hosts                    = -1
+    elb_5xx_threshold                    = 1.5
+    low_healthy_hosts_evaluation_periods = 1.5
+    cpu_evaluation_periods               = -2
   }
 
   expect_failures = [
-    var.unhealthy_hosts_threshold,
+    var.min_healthy_hosts,
     var.elb_5xx_threshold,
-    var.unhealthy_hosts_evaluation_periods,
+    var.low_healthy_hosts_evaluation_periods,
     var.cpu_evaluation_periods,
   ]
 }

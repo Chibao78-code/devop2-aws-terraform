@@ -102,10 +102,10 @@ run "dev_alarms_names_and_topic" {
 
   assert {
     condition = output.alarm_names == {
-      unhealthy_hosts = "devop2-dev-unhealthy-hosts"
-      target_5xx      = "devop2-dev-target-5xx"
-      elb_5xx         = "devop2-dev-elb-5xx"
-      cpu_high        = "devop2-dev-cpu-high"
+      low_healthy_hosts = "devop2-dev-low-healthy-hosts"
+      target_5xx        = "devop2-dev-target-5xx"
+      elb_5xx           = "devop2-dev-elb-5xx"
+      cpu_high          = "devop2-dev-cpu-high"
     }
     error_message = "The root must output the four alarm names of the monitoring module, all starting with devop2-dev-."
   }
@@ -118,6 +118,33 @@ run "dev_alarms_names_and_topic" {
     ])
     error_message = "Every alarm must send ALARM and OK to the topic read by name."
   }
+
+  # The site needs at least asg_min_size healthy targets; fewer is the
+  # capacity loss that customers notice.
+  assert {
+    condition = (
+      module.monitoring.alarms["low_healthy_hosts"].metric_name == "HealthyHostCount" &&
+      module.monitoring.alarms["low_healthy_hosts"].comparison_operator == "LessThanThreshold" &&
+      module.monitoring.alarms["low_healthy_hosts"].threshold == var.asg_min_size &&
+      module.monitoring.alarms["low_healthy_hosts"].threshold == 2
+    )
+    error_message = "The low-healthy-hosts alarm of dev must fire below asg_min_size (2) healthy targets."
+  }
+}
+
+# Another minimum size, so a threshold written into main.tf by hand fails.
+run "healthy_host_minimum_follows_asg_min_size" {
+  command = plan
+
+  variables {
+    asg_min_size = 3
+    asg_max_size = 6
+  }
+
+  assert {
+    condition     = module.monitoring.alarms["low_healthy_hosts"].threshold == 3 && module.compute.min_size == 3
+    error_message = "The root must pass var.asg_min_size to the monitoring module as min_healthy_hosts."
+  }
 }
 
 # The suffixes are unknown under plan, so this run uses command = apply and
@@ -127,8 +154,8 @@ run "dev_alarms_watch_this_load_balancer_and_group" {
 
   assert {
     condition = (
-      module.monitoring.alarms["unhealthy_hosts"].dimensions["LoadBalancer"] == module.alb.alb_arn_suffix &&
-      module.monitoring.alarms["unhealthy_hosts"].dimensions["TargetGroup"] == module.alb.target_group_arn_suffix &&
+      module.monitoring.alarms["low_healthy_hosts"].dimensions["LoadBalancer"] == module.alb.alb_arn_suffix &&
+      module.monitoring.alarms["low_healthy_hosts"].dimensions["TargetGroup"] == module.alb.target_group_arn_suffix &&
       module.monitoring.alarms["target_5xx"].dimensions["TargetGroup"] == "targetgroup/devop2-dev-app/fedcba9876543210" &&
       module.monitoring.alarms["elb_5xx"].dimensions["LoadBalancer"] == "app/devop2-dev-alb/0123456789abcdef"
     )

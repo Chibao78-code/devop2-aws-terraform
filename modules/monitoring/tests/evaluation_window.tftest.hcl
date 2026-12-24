@@ -18,6 +18,7 @@ variables {
   alb_arn_suffix          = "app/devop2-dev-alb/0123456789abcdef"
   target_group_arn_suffix = "targetgroup/devop2-dev-app/fedcba9876543210"
   asg_name                = "devop2-dev-app"
+  min_healthy_hosts       = 2
 }
 
 # 300 x 288 = 86,400: exactly one day is allowed.
@@ -47,18 +48,18 @@ run "rejects_cpu_window_over_one_day" {
   expect_failures = [aws_cloudwatch_metric_alarm.this]
 }
 
-# 60 x 1,440 = 86,400 for the unhealthy-hosts alarm.
+# 60 x 1,440 = 86,400 for the low-healthy-hosts alarm.
 run "accepts_alb_window_of_exactly_one_day" {
   command = plan
 
   variables {
-    unhealthy_hosts_evaluation_periods = 1440
-    error_5xx_evaluation_periods       = 1440
+    low_healthy_hosts_evaluation_periods = 1440
+    error_5xx_evaluation_periods         = 1440
   }
 
   assert {
     condition = (
-      aws_cloudwatch_metric_alarm.this["unhealthy_hosts"].evaluation_periods == 1440 &&
+      aws_cloudwatch_metric_alarm.this["low_healthy_hosts"].evaluation_periods == 1440 &&
       aws_cloudwatch_metric_alarm.this["target_5xx"].evaluation_periods == 1440 &&
       aws_cloudwatch_metric_alarm.this["elb_5xx"].evaluation_periods == 1440
     )
@@ -67,11 +68,11 @@ run "accepts_alb_window_of_exactly_one_day" {
 }
 
 # 60 x 1,441 = 86,460.
-run "rejects_unhealthy_hosts_window_over_one_day" {
+run "rejects_low_healthy_hosts_window_over_one_day" {
   command = plan
 
   variables {
-    unhealthy_hosts_evaluation_periods = 1441
+    low_healthy_hosts_evaluation_periods = 1441
   }
 
   expect_failures = [aws_cloudwatch_metric_alarm.this]
@@ -93,8 +94,8 @@ run "rejects_longer_alb_period_over_one_day" {
   command = plan
 
   variables {
-    alb_period_seconds                 = 120
-    unhealthy_hosts_evaluation_periods = 721
+    alb_period_seconds                   = 120
+    low_healthy_hosts_evaluation_periods = 721
   }
 
   expect_failures = [aws_cloudwatch_metric_alarm.this]

@@ -263,10 +263,10 @@ run "prod_alarms" {
 
   assert {
     condition = output.alarm_names == {
-      unhealthy_hosts = "devop2-prod-unhealthy-hosts"
-      target_5xx      = "devop2-prod-target-5xx"
-      elb_5xx         = "devop2-prod-elb-5xx"
-      cpu_high        = "devop2-prod-cpu-high"
+      low_healthy_hosts = "devop2-prod-low-healthy-hosts"
+      target_5xx        = "devop2-prod-target-5xx"
+      elb_5xx           = "devop2-prod-elb-5xx"
+      cpu_high          = "devop2-prod-cpu-high"
     }
     error_message = "The four alarm names of prod must start with devop2-prod-."
   }
@@ -283,9 +283,19 @@ run "prod_alarms" {
   assert {
     condition = (
       module.monitoring.alarms["elb_5xx"].dimensions["LoadBalancer"] == "app/devop2-prod-alb/0123456789abcdef" &&
-      module.monitoring.alarms["unhealthy_hosts"].dimensions["TargetGroup"] == "targetgroup/devop2-prod-app/fedcba9876543210" &&
+      module.monitoring.alarms["low_healthy_hosts"].dimensions["TargetGroup"] == "targetgroup/devop2-prod-app/fedcba9876543210" &&
       module.monitoring.alarms["cpu_high"].dimensions["AutoScalingGroupName"] == "devop2-prod-app"
     )
     error_message = "The alarms of prod must watch the prod load balancer, target group and group."
+  }
+
+  # prod keeps at least asg_min_size (2) healthy targets.
+  assert {
+    condition = (
+      module.monitoring.alarms["low_healthy_hosts"].comparison_operator == "LessThanThreshold" &&
+      module.monitoring.alarms["low_healthy_hosts"].threshold == var.asg_min_size &&
+      module.monitoring.alarms["low_healthy_hosts"].threshold == 2
+    )
+    error_message = "The low-healthy-hosts alarm of prod must fire below asg_min_size (2) healthy targets."
   }
 }
