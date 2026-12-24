@@ -208,7 +208,7 @@ test('drift.yml is ASCII only, uses LF line endings and holds no account ID', ()
   assert.deepEqual(offending, [], 'every byte must be printable ASCII or LF (no tab, no CR)');
   const text = bytes.toString('utf8').replace(/@[0-9a-f]{40}/g, '@SHA');
   assert.equal(/[0-9]{4}-?[0-9]{4}-?[0-9]{4}/.test(text), false, 'no account ID may be written into the workflow');
-  assert.equal(/arn:aws:iam::/.test(text), false, 'the role ARN comes from a repository variable');
+  assert.equal(/arn:aws:iam::/.test(text), false, 'the role ARN comes from a repository secret');
 });
 
 test('the only triggers are a daily schedule at 01:17 UTC and a manual run without inputs', () => {
@@ -248,13 +248,13 @@ test('the workflow token reads only; the job adds id-token: write and issues: wr
   assert.deepEqual(writes, ['id-token: write', 'issues: write'], 'no other write permission');
 });
 
-test('the job runs only on main and only when both repository variables are set', () => {
+test('the job runs only on main and only when the state bucket variable is set', () => {
   const job = jobLines('drift');
   assert.ok(job.includes('    if: >-'), 'a folded if expression');
+  // The role ARN is a secret, which a job-level if cannot read.
   assert.equal(childLines(job, '    if: >-').map((l) => l.trim()).join(' '),
     "github.ref == 'refs/heads/main' && " +
-    "vars.TF_STATE_BUCKET != '' && " +
-    "vars.AWS_PLAN_ROLE_ARN != ''");
+    "vars.TF_STATE_BUCKET != ''");
   assert.equal(job.some((line) => /^\s*environment:/.test(line)), false,
     'no GitHub environment, so the subject is <prefix>:ref:refs/heads/main of the plan role');
 });
@@ -313,7 +313,7 @@ test('no ${{ }} expression is written into a run script', () => {
 
 test('the job assumes the read-only plan role with a masked account ID before any Terraform step', () => {
   const job = jobLines('drift');
-  assert.ok(job.includes('          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}'));
+  assert.ok(job.includes('          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}'));
   assert.ok(job.includes('          mask-aws-account-id: true'));
   assert.ok(job.includes('          aws-region: ap-southeast-1'));
   assert.equal(job.some((line) => /AWS_APPLY_|aws-access-key-id|aws-secret-access-key/.test(line)), false,
@@ -362,11 +362,13 @@ test('the plan uses -detailed-exitcode and keeps the exit code instead of failin
   const all = scriptLines(scriptOf(plan));
   const planIndex = all.findIndex((l) => l.startsWith('terraform plan '));
   const command = all[planIndex];
-  for (const flag of ['-detailed-exitcode', '-no-color', '-input=false', '-lock-timeout=5m']) {
+  // -lock=false: the plan saves nothing and writes nothing, so a cancelled
+  // or timed-out run cannot leave a lock that blocks a deployment.
+  for (const flag of ['-detailed-exitcode', '-no-color', '-input=false', '-lock=false']) {
     assert.ok(command.split(/\s+/).includes(flag), `terraform plan needs ${flag}`);
   }
-  assert.equal(/-out=|-refresh-only|-auto-approve/.test(command), false,
-    'a normal plan, no saved plan file');
+  assert.equal(/-out=|-refresh-only|-auto-approve|-lock-timeout/.test(command), false,
+    'a normal plan, no saved plan file, no lock');
   assert.match(command, /\| tee plan\.txt$/, 'the text of the plan goes to the log and to plan.txt');
   // bash -e would stop the script at exit code 2. set +e turns that off for
   // the plan only, the exit code of terraform (first command of the pipe) is
@@ -480,5 +482,8 @@ test('no step closes, reopens or edits an issue, and nothing changes AWS', () =>
       `drift.yml:${script.line} must not change state or AWS`);
   }
   assert.equal(/upload-artifact|actions\/cache/.test(text), false, 'the plan is not uploaded');
-  assert.equal(/secrets\./.test(text), false, 'no secret: the job token comes from github.token');
+  // The job token comes from github.token; the only secret is the ARN of the
+  // read-only plan role, which holds the account ID.
+  assert.deepEqual(lines().filter((line) => /secrets\./.test(line)).map((l) => l.trim()),
+    ['role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}']);
 });

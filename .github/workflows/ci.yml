@@ -1,14 +1,24 @@
 # Checks for every pull request into main.
 #
 # - checks: static checks that need no AWS credentials. The job runs the same
-#   scripts/check.ps1 as a local run, so a green local run means a green CI
-#   run. This is the required check of the ruleset of main.
+#   scripts/check.ps1 as a local run, with the same pinned versions of
+#   Terraform, TFLint and its AWS ruleset, Checkov and the Node.js major
+#   version. Not everything is pinned: the roots use their committed lock
+#   files, but the modules have no lock file in Git, so each module test
+#   resolves the newest provider that the module constraints allow, and pip
+#   resolves the dependencies of Checkov fresh on every run. A local run that
+#   reuses older module lock files or an older Checkov environment can
+#   therefore pass where CI fails. This is the required check of the ruleset
+#   of main.
 # - plan: the Terraform plans of dev and prod, written to the job summary for
 #   the reviewer (Task 13). AWS access comes from the OIDC token of the job
 #   and the read-only role devop2-ci-plan; no access key is stored in GitHub
-#   (docs/adr/0005-github-oidc-for-ci.md). Not a required check: it is skipped
-#   until the repository variables exist, and for pull requests from forks and
-#   from Dependabot.
+#   (docs/adr/0005-github-oidc-for-ci.md). Not a required check: a job that
+#   its if skips reports success and does not block a merge even when it is
+#   required, so a required plan would protect nothing while it is skipped,
+#   and once it runs it would make every merge depend on AWS. It is skipped
+#   until the repository variable TF_STATE_BUCKET exists, for pull requests
+#   from forks, for runs triggered by Dependabot and when checks fails.
 #
 # Every action is pinned to a full commit SHA, with the release tag in a
 # comment. Update a pin by resolving the new tag to its commit SHA.
@@ -53,6 +63,8 @@ jobs:
         with:
           python-version: "3.13"
 
+      # Checkov itself is pinned. Its own dependencies are version ranges, and
+      # pip resolves them fresh on every run.
       - name: Install Checkov
         run: python -m pip install --disable-pip-version-check checkov==3.4.15
 
@@ -73,21 +85,24 @@ jobs:
   plan:
     needs: checks
     # Skipped, instead of failing, when:
-    # - a repository variable is not set yet. The vars context is available
-    #   in a job-level if (GitHub docs, Contexts reference, "Context
-    #   availability"), and an unset variable reads as an empty string;
+    # - checks failed (needs: checks);
+    # - the repository variable TF_STATE_BUCKET is not set yet. It is the
+    #   switch of the job: the role ARN is a repository secret, and a
+    #   job-level if can read vars but not secrets (GitHub docs, Contexts
+    #   reference, "Context availability"). An unset variable reads as an
+    #   empty string;
     # - the pull request comes from a fork. Such runs get no write
     #   permission, so no OIDC token (GitHub docs, Workflow syntax,
     #   "permissions");
     # - the run was triggered by Dependabot. github.actor is the account that
     #   triggered this run (opened, reopened or pushed to the pull request),
-    #   not the author of the pull request. Dependabot pull requests change
-    #   action pins, and new action code should not run with AWS credentials
-    #   before a review. When the owner pushes to a Dependabot branch or
-    #   reopens its pull request, the owner is the actor and the plan runs.
+    #   not the author of the pull request; a re-run keeps the actor of the
+    #   first run. Dependabot pull requests change action pins, and new
+    #   action code should not run with AWS credentials before a review.
+    #   When the owner pushes to a Dependabot branch or reopens its pull
+    #   request, the owner is the actor and the plan runs.
     if: >-
       vars.TF_STATE_BUCKET != '' &&
-      vars.AWS_PLAN_ROLE_ARN != '' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
     runs-on: ubuntu-26.04
@@ -121,11 +136,15 @@ jobs:
 
       # Exchanges the OIDC token of this job for temporary credentials of
       # devop2-ci-plan. The role trusts only the subject <prefix>:pull_request
-      # for pull requests (bootstrap/main.tf).
+      # for pull requests (bootstrap/main.tf). The role ARN holds the account
+      # ID. The runner prints the inputs of a step at the top of its log,
+      # before the action can mask the account ID, and masks a secret there
+      # but not a variable (GitHub docs, Variables), so the ARN is a
+      # repository secret.
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           aws-region: ap-southeast-1
           mask-aws-account-id: true
 
@@ -146,8 +165,30 @@ jobs:
 
       # The text of the plan goes to the log (masked) and to plan.txt. No plan
       # file is saved and nothing is uploaded.
+      #
+      # -lock=false: the plan saves nothing and writes nothing, so it needs no
+      # state lock. A new push cancels a running plan (cancel-in-progress),
+      # and a cancelled Terraform does not get to release a lock; without a
+      # lock nothing is left behind. A plan that runs while a deployment of
+      # the same environment runs can show the changes that the deployment is
+      # making: run the job again after the deployment.
+      #
+      # The plan prints values read from AWS. The runner reads a line that
+      # starts with :: after its leading spaces as a workflow command, and a
+      # multi-line value prints one line per line of the value, so commands
+      # are turned off around the plan with a random token (GitHub docs,
+      # Workflow commands, "Stopping and starting workflow commands"). The
+      # runner keeps them off, also in later steps, until the token arrives,
+      # so the exit code of the plan is kept and the step ends only after
+      # the token.
       - name: terraform plan
-        run: terraform plan -input=false -no-color -lock-timeout=60s | tee plan.txt
+        run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
+          exit_code=0
+          terraform plan -input=false -no-color -lock=false | tee plan.txt || exit_code=$?
+          echo "::${stop_token}::"
+          exit "${exit_code}"
 
       - name: Write the plan to the job summary
         env:

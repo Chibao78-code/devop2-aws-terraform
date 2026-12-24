@@ -404,29 +404,38 @@ function expected(s) {
   };
   const cancelsRun = (name, started) => started && s.outcomes[name] === 'cancelled-run';
 
-  // deploy-dev: only when DEV_AUTO_APPLY is true and its variables are set,
-  // on main.
+  // deploy-dev: only when DEV_AUTO_APPLY is true and the state bucket
+  // variable is set, on main. The role ARNs are repository secrets, which a
+  // job condition cannot read, so they do not gate the jobs.
   const devStarted = onMain && s.vars.DEV_AUTO_APPLY.toLowerCase() === 'true' &&
-    set('TF_STATE_BUCKET') && set('AWS_APPLY_DEV_ROLE_ARN');
+    set('TF_STATE_BUCKET');
   const dev = ended('deploy-dev', devStarted);
-  // plan-prod: after deploy-dev succeeded or was skipped, when its three
-  // variables are set, on main, in a run that goes on.
+  // plan-prod: after deploy-dev succeeded or was skipped, when the state
+  // bucket variable is set, on main, in a run that goes on.
   const planStarted = !cancelsRun('deploy-dev', devStarted) && (dev === 'success' || dev === 'skipped') &&
-    onMain && set('TF_STATE_BUCKET') && set('AWS_PLAN_ROLE_ARN') && set('AWS_APPLY_PROD_ROLE_ARN');
+    onMain && set('TF_STATE_BUCKET');
   const plan = ended('plan-prod', planStarted);
   // Changes: a deployed prod whose plan differs, or a manual run on an empty
   // state (a full create). A push on an empty state makes no plan.
   const changes = s.prod === 'changes' || (s.prod === 'empty' && s.event === 'workflow_dispatch');
   // deploy-prod: only after a successful plan with changes, on main, with
-  // its variables, in a run that goes on; deploy-dev may be skipped.
+  // the state bucket variable, in a run that goes on; deploy-dev may be
+  // skipped.
   const prodStarted = !cancelsRun('deploy-dev', devStarted) && !cancelsRun('plan-prod', planStarted) &&
-    plan === 'success' && changes && onMain && set('TF_STATE_BUCKET') && set('AWS_APPLY_PROD_ROLE_ARN');
+    plan === 'success' && changes && onMain && set('TF_STATE_BUCKET');
   return { 'deploy-dev': dev, 'plan-prod': plan, 'deploy-prod': ended('deploy-prod', prodStarted) };
 }
 
+// The repository variables that the job conditions read.
 const FULL_VARS = {
   DEV_AUTO_APPLY: 'true',
   TF_STATE_BUCKET: 'devop2-tfstate-a1b2c3',
+};
+
+// Before the role ARNs moved to repository secrets they were variables, and
+// round1Conditions read them. The positive control adds them, set, so the old
+// conditions see the variables they were written for.
+const ROUND1_ROLE_VARS = {
   AWS_PLAN_ROLE_ARN: 'plan-role',
   AWS_APPLY_DEV_ROLE_ARN: 'dev-role',
   AWS_APPLY_PROD_ROLE_ARN: 'prod-role',
@@ -437,9 +446,6 @@ function scenarios() {
   const varSets = [
     {},
     { TF_STATE_BUCKET: '' },
-    { AWS_PLAN_ROLE_ARN: '' },
-    { AWS_APPLY_DEV_ROLE_ARN: '' },
-    { AWS_APPLY_PROD_ROLE_ARN: '' },
   ];
   for (const event of ['push', 'workflow_dispatch']) {
     for (const ref of ['refs/heads/main', 'refs/heads/task-14-cd']) {
@@ -514,7 +520,13 @@ test('QA: every combination of trigger, branch, switch, prod state, job outcome 
     assert.deepEqual(simulate(s), expected(s), describe(s));
     count += 1;
   }
-  assert.equal(count, 2 * 2 * 4 * 3 * 4 * 4 * 5 * 2);
+  assert.equal(count, 2 * 2 * 4 * 3 * 4 * 4 * 2 * 2);
+});
+
+test('QA: no job condition reads a role ARN or a secret', () => {
+  for (const name of jobOrder) {
+    assert.equal(/_ARN\b|secrets\./.test(currentConditions[name]), false, `${name}: ${currentConditions[name]}`);
+  }
 });
 
 test('QA: the cases of R14-01, one by one', () => {
@@ -569,7 +581,7 @@ test('QA: has_changes is the string true only when the plan step ran and found c
 test('QA positive control: the conditions before the fix break the backlog in the R14-01 cases', () => {
   const groups = { skippedThroughTheChain: 0, planAfterCancelledDev: 0 };
   for (const s of scenarios()) {
-    const got = simulate(s, round1Conditions);
+    const got = simulate({ ...s, vars: { ...s.vars, ...ROUND1_ROLE_VARS } }, round1Conditions);
     const want = expected(s);
     if (JSON.stringify(got) === JSON.stringify(want)) {
       continue;

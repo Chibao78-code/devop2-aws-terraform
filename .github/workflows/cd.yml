@@ -16,10 +16,21 @@
 #
 # AWS access comes from the OIDC token of each job; GitHub stores no AWS key
 # (docs/adr/0005-github-oidc-for-ci.md,
-# docs/adr/0006-ci-apply-roles-and-plan-encryption.md). Every action is pinned
-# to a full commit SHA, with the release tag in a comment. Variables and
-# secrets reach the scripts through env entries, never through an expression
-# inside a run script.
+# docs/adr/0006-ci-apply-roles-and-plan-encryption.md). The role ARNs hold the
+# account ID, so they are repository secrets: the runner prints the inputs of
+# a step at the top of its public log and masks a secret there, not a
+# variable (GitHub docs, Variables). A job-level if cannot read secrets
+# (GitHub docs, Contexts reference, "Context availability"), so the
+# repository variable TF_STATE_BUCKET switches the jobs on. Every action is
+# pinned to a full commit SHA, with the release tag in a comment. Variables
+# and secrets reach the scripts through env entries, never through an
+# expression inside a run script.
+#
+# Every step that runs a Terraform plan or deployment turns workflow commands
+# off around Terraform with a random token and on again on every path,
+# because both print values read from AWS, and the runner reads a line that
+# starts with :: after its leading spaces as a command (GitHub docs, Workflow
+# commands, "Stopping and starting workflow commands").
 name: CD
 
 on:
@@ -43,16 +54,19 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       vars.DEV_AUTO_APPLY == 'true' &&
-      vars.TF_STATE_BUCKET != '' &&
-      vars.AWS_APPLY_DEV_ROLE_ARN != ''
+      vars.TF_STATE_BUCKET != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     # The token of a job in an environment has the subject
     # <prefix>:environment:dev, the only subject that devop2-ci-apply-dev
     # trusts (bootstrap/main.tf).
     environment: dev
-    # Two merges never deploy dev at the same time, and a running deployment
-    # is never cancelled half-way.
+    # Two merges never deploy dev at the same time, and a newer run never
+    # cancels a running deployment through this group. A manual cancel or
+    # timeout-minutes still can, and Terraform cannot stop cleanly in the few
+    # seconds that the runner gives it: never cancel a running deployment.
+    # Recovery: docs/runbook.md,
+    # "A deployment job was cancelled or timed out (Task 16)".
     concurrency:
       group: cd-dev
       cancel-in-progress: false
@@ -82,7 +96,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_APPLY_DEV_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_APPLY_DEV_ROLE_ARN }}
           aws-region: ap-southeast-1
           mask-aws-account-id: true
 
@@ -99,9 +113,17 @@ jobs:
         run: terraform init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"
 
       # The saved plan is what the next step deploys, so the log shows exactly
-      # the changes that are made.
+      # the changes that are made. Workflow commands are off while Terraform
+      # prints (header of this file); the exit code is kept, and the step
+      # ends only after the token turns them on again.
       - name: terraform plan
-        run: terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan | tee plan.txt
+        run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
+          exit_code=0
+          terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan | tee plan.txt || exit_code=$?
+          echo "::${stop_token}::"
+          exit "${exit_code}"
 
       - name: Write the plan to the job summary
         env:
@@ -135,7 +157,13 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Deploy the saved plan
-        run: terraform apply -input=false -no-color -lock-timeout=60s tfplan | tee apply.txt
+        run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
+          exit_code=0
+          terraform apply -input=false -no-color -lock-timeout=60s tfplan | tee apply.txt || exit_code=$?
+          echo "::${stop_token}::"
+          exit "${exit_code}"
 
       - name: Write the result to the job summary
         run: |
@@ -154,15 +182,13 @@ jobs:
     # !cancelled() is a status check function, so GitHub adds nothing, and
     # the result of deploy-dev decides: success or skipped plans prod; a
     # failed or cancelled deploy-dev does not, because a change must work in
-    # dev first. Skipped until both roles exist.
+    # dev first. Skipped until the variable TF_STATE_BUCKET exists.
     needs: deploy-dev
     if: >-
       !cancelled() &&
       (needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
-      vars.TF_STATE_BUCKET != '' &&
-      vars.AWS_PLAN_ROLE_ARN != '' &&
-      vars.AWS_APPLY_PROD_ROLE_ARN != ''
+      vars.TF_STATE_BUCKET != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     # No GitHub environment: the subject is <prefix>:ref:refs/heads/main, one
@@ -197,7 +223,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           aws-region: ap-southeast-1
           mask-aws-account-id: true
 
@@ -244,12 +270,17 @@ jobs:
       # -detailed-exitcode: 0 means no changes, 2 means changes, 1 means an
       # error (Terraform docs, terraform plan). The exit code is kept, not
       # hidden: 0 and 2 set the job output, anything else fails the job.
+      # Workflow commands are off while Terraform prints (header of this
+      # file) and on again before the case statement.
       - name: terraform plan
         id: plan
         if: steps.state.outputs.plan == 'true'
         run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
           exit_code=0
           terraform plan -input=false -no-color -lock-timeout=60s -detailed-exitcode -out=tfplan | tee plan.txt || exit_code=$?
+          echo "::${stop_token}::"
           case "${exit_code}" in
             0) echo "has_changes=false" >> "${GITHUB_OUTPUT}" ;;
             2) echo "has_changes=true" >> "${GITHUB_OUTPUT}" ;;
@@ -331,14 +362,17 @@ jobs:
       needs.plan-prod.result == 'success' &&
       needs.plan-prod.outputs.has_changes == 'true' &&
       github.ref == 'refs/heads/main' &&
-      vars.TF_STATE_BUCKET != '' &&
-      vars.AWS_APPLY_PROD_ROLE_ARN != ''
+      vars.TF_STATE_BUCKET != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     # The environment prod has Required reviewers: the job waits until the
     # owner approves, and only then gets a token with the subject
     # <prefix>:environment:prod, the only subject of devop2-ci-apply-prod.
     environment: prod
+    # As for deploy-dev: a newer run never cancels a running deployment
+    # through this group, but a manual cancel or timeout-minutes can.
+    # Recovery: docs/runbook.md,
+    # "A deployment job was cancelled or timed out (Task 16)".
     concurrency:
       group: cd-prod
       cancel-in-progress: false
@@ -367,7 +401,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_APPLY_PROD_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_APPLY_PROD_ROLE_ARN }}
           aws-region: ap-southeast-1
           mask-aws-account-id: true
 
@@ -402,7 +436,13 @@ jobs:
       # Terraform refuses the stale plan and the job fails instead of
       # deploying something nobody reviewed. Then run the workflow again.
       - name: Deploy the approved plan
-        run: terraform apply -input=false -no-color -lock-timeout=60s tfplan | tee apply.txt
+        run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
+          exit_code=0
+          terraform apply -input=false -no-color -lock-timeout=60s tfplan | tee apply.txt || exit_code=$?
+          echo "::${stop_token}::"
+          exit "${exit_code}"
 
       - name: Write the result to the job summary
         run: |

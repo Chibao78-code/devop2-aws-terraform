@@ -29,7 +29,10 @@
 #
 # Every action is pinned to a full commit SHA, with the release tag in a
 # comment, the same pins as ci.yml and cd.yml. Variables reach the scripts
-# through env entries, never through an expression inside a run script.
+# through env entries, never through an expression inside a run script. The
+# role ARN holds the account ID, so it is the repository secret
+# AWS_PLAN_ROLE_ARN: the runner prints the inputs of a step in the public log
+# and masks a secret there, not a variable.
 # Design and trade-offs: docs/adr/0009-drift-detection.md.
 name: Drift detection
 
@@ -45,15 +48,15 @@ permissions:
 
 jobs:
   drift:
-    # Skipped, instead of failing, while a repository variable is not set,
-    # and for a manual run on another branch: the plan role trusts the
-    # subject of main only. vars and github are available in a job-level if
-    # (GitHub docs, Contexts reference, "Context availability"); an unset
-    # variable reads as an empty string.
+    # Skipped, instead of failing, while the repository variable
+    # TF_STATE_BUCKET is not set, and for a manual run on another branch: the
+    # plan role trusts the subject of main only. vars and github are
+    # available in a job-level if, secrets are not (GitHub docs, Contexts
+    # reference, "Context availability"), so the variable is the switch; an
+    # unset variable reads as an empty string.
     if: >-
       github.ref == 'refs/heads/main' &&
-      vars.TF_STATE_BUCKET != '' &&
-      vars.AWS_PLAN_ROLE_ARN != ''
+      vars.TF_STATE_BUCKET != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     # Job-level permissions replace the workflow-level ones, so contents: read
@@ -67,8 +70,8 @@ jobs:
       fail-fast: false
       matrix:
         env: [dev, prod]
-    # One group per environment: two drift runs of one environment never wait
-    # for the same state lock, and a running plan is never cancelled.
+    # One group per environment: two drift runs of one environment never run
+    # at the same time, and a newer run never cancels a running plan.
     concurrency:
       group: drift-${{ matrix.env }}
       cancel-in-progress: false
@@ -93,7 +96,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           aws-region: ap-southeast-1
           mask-aws-account-id: true
 
@@ -143,6 +146,18 @@ jobs:
       # The text goes to the log (masked) and to plan.txt; no plan file is
       # saved and nothing is uploaded.
       #
+      # -lock=false: the plan saves nothing and writes nothing, so it needs no
+      # state lock. A cancelled or timed-out run then cannot leave a lock that
+      # blocks the next deployment, and a deployment never makes this plan
+      # fail on the lock. A plan that runs during a deployment can show the
+      # changes that the deployment is making; the runbook says to run the
+      # check again after the deployment.
+      #
+      # The plan prints values read from AWS, so workflow commands are turned
+      # off around it with a random token, as in ci.yml, and on again before
+      # the case statement writes ::error:: (GitHub docs, Workflow commands,
+      # "Stopping and starting workflow commands").
+      #
       # On drift the job stays green on purpose: a difference is a finding for
       # a person to review, and the issue of the next step is the alert. Only
       # a failure of the check itself, such as plan exit code 1, makes the job
@@ -153,13 +168,16 @@ jobs:
         env:
           ENVIRONMENT: ${{ matrix.env }}
         run: |
+          stop_token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${stop_token}"
           # GitHub runs bash with -e, which stops the script at exit code 2.
           # set +e turns that off for the plan only; the exit code of
           # terraform, the first command of the pipe, is kept at once.
           set +e
-          terraform plan -detailed-exitcode -no-color -input=false -lock-timeout=5m | tee plan.txt
+          terraform plan -detailed-exitcode -no-color -input=false -lock=false | tee plan.txt
           exit_code="${PIPESTATUS[0]}"
           set -e
+          echo "::${stop_token}::"
 
           case "${exit_code}" in
             0)

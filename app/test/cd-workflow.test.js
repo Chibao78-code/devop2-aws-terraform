@@ -161,7 +161,7 @@ test('cd.yml is ASCII only, uses LF line endings and holds no account ID', () =>
   assert.deepEqual(offending, [], 'every byte must be printable ASCII or LF (no tab, no CR)');
   const text = bytes.toString('utf8').replace(/@[0-9a-f]{40}/g, '@SHA');
   assert.equal(/[0-9]{4}-?[0-9]{4}-?[0-9]{4}/.test(text), false, 'no account ID may be written into the workflow');
-  assert.equal(/arn:aws:iam::/.test(text), false, 'role ARNs come from repository variables');
+  assert.equal(/arn:aws:iam::/.test(text), false, 'role ARNs come from repository secrets');
 });
 
 test('the only triggers are a push to main and a manual run without inputs', () => {
@@ -199,12 +199,9 @@ test('every action is pinned to a full commit SHA with its version, and uses the
       pins.set(action, sha);
     }
   }
-  const cdText = lines(cdPath).join('\n');
-  // GitHub API, GET /repos/actions/upload-artifact/git/ref/tags/v7.0.2 and
-  // /repos/actions/download-artifact/git/ref/tags/v8.0.2, read 2026-12-22:
-  // both tags point straight to these commits.
-  assert.match(cdText, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2\n/);
-  assert.match(cdText, /actions\/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8\.0\.2\n/);
+  // The exact SHA of each pin is not written here: Dependabot updates the
+  // SHA and the tag comment together, and its pull request must pass this
+  // test. The reviewer checks that the new SHA is the commit of the new tag.
 });
 
 test('no ${{ }} expression is written into a run script', () => {
@@ -252,14 +249,16 @@ test('each environment has its own concurrency group that never cancels a runnin
 });
 
 test('every job assumes its role with a masked account ID before any Terraform step', () => {
+  // The ARNs are repository secrets: the runner prints the inputs of a step
+  // in the log, and masks a secret there, not a variable.
   const roles = {
     'deploy-dev': 'AWS_APPLY_DEV_ROLE_ARN',
     'plan-prod': 'AWS_PLAN_ROLE_ARN',
     'deploy-prod': 'AWS_APPLY_PROD_ROLE_ARN',
   };
-  for (const [name, variable] of Object.entries(roles)) {
+  for (const [name, secret] of Object.entries(roles)) {
     const job = jobLines(name);
-    assert.ok(job.includes(`          role-to-assume: \${{ vars.${variable} }}`), `${name} must use ${variable}`);
+    assert.ok(job.includes(`          role-to-assume: \${{ secrets.${secret} }}`), `${name} must use the secret ${secret}`);
     assert.ok(job.includes('          mask-aws-account-id: true'));
     assert.ok(job.includes('          aws-region: ap-southeast-1'));
     const credentials = stepIndex(job, /uses: aws-actions\/configure-aws-credentials@/);
@@ -277,11 +276,10 @@ test('deploy-dev runs in the dev environment only while DEV_AUTO_APPLY is true',
   assert.equal(condition(job),
     "github.ref == 'refs/heads/main' && " +
     "vars.DEV_AUTO_APPLY == 'true' && " +
-    "vars.TF_STATE_BUCKET != '' && " +
-    "vars.AWS_APPLY_DEV_ROLE_ARN != ''");
+    "vars.TF_STATE_BUCKET != ''");
   const scripts = runScripts(job).map((s) => s.text);
-  const plan = scripts.findIndex((t) => /^terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan \| tee plan\.txt$/m.test(t));
-  const deploy = scripts.findIndex((t) => /^terraform apply -input=false -no-color -lock-timeout=60s tfplan \| tee apply\.txt$/m.test(t));
+  const plan = scripts.findIndex((t) => /^\s*terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan \| tee plan\.txt \|\| exit_code=\$\?$/m.test(t));
+  const deploy = scripts.findIndex((t) => /^\s*terraform apply -input=false -no-color -lock-timeout=60s tfplan \| tee apply\.txt \|\| exit_code=\$\?$/m.test(t));
   assert.ok(plan >= 0 && plan < deploy, 'deploy-dev saves a plan, then runs exactly that plan');
   assert.equal(job.some((line) => /upload-artifact|-auto-approve/.test(line)), false);
 });
@@ -295,9 +293,7 @@ test('plan-prod plans with the read-only role, after deploy-dev succeeded or was
     '!cancelled() && ' +
     "(needs.deploy-dev.result == 'success' || needs.deploy-dev.result == 'skipped') && " +
     "github.ref == 'refs/heads/main' && " +
-    "vars.TF_STATE_BUCKET != '' && " +
-    "vars.AWS_PLAN_ROLE_ARN != '' && " +
-    "vars.AWS_APPLY_PROD_ROLE_ARN != ''");
+    "vars.TF_STATE_BUCKET != ''");
   assert.deepEqual(childLines(job, '    outputs:').map((l) => l.trim()),
     ["has_changes: ${{ steps.plan.outputs.has_changes == 'true' }}"]);
 });
@@ -367,7 +363,8 @@ test('the prod plan and build/ are encrypted with PLAN_ENCRYPTION_KEY before the
   for (const script of runScripts(all)) {
     assert.equal(/-pass pass:|-k |PLAN_ENCRYPTION_KEY=/.test(script.text), false, `cd.yml:${script.line}`);
   }
-  assert.equal(all.filter((line) => /secrets\./.test(line)).length, 2, 'the key is read in two steps only');
+  assert.equal(all.filter((line) => /secrets\.PLAN_ENCRYPTION_KEY/.test(line)).length, 2, 'the key is read in two steps only');
+  assert.equal(all.filter((line) => /secrets\./.test(line)).length, 5, 'the key twice and the three role ARNs, nothing else');
 });
 
 test('deploy-prod waits in the prod environment and runs the approved plan, without a new plan', () => {
@@ -379,8 +376,7 @@ test('deploy-prod waits in the prod environment and runs the approved plan, with
     "needs.plan-prod.result == 'success' && " +
     "needs.plan-prod.outputs.has_changes == 'true' && " +
     "github.ref == 'refs/heads/main' && " +
-    "vars.TF_STATE_BUCKET != '' && " +
-    "vars.AWS_APPLY_PROD_ROLE_ARN != ''");
+    "vars.TF_STATE_BUCKET != ''");
   const download = stepIndex(job, /uses: actions\/download-artifact@/);
   const decrypt = stepIndex(job, /openssl enc -d -aes-256-cbc -pbkdf2/);
   const init = stepIndex(job, /terraform init /);
@@ -530,6 +526,10 @@ function ancestorsOf(name) {
   return [...result];
 }
 
+// The repository variables. The role ARNs are repository secrets, which a job
+// condition cannot read; the three ARN entries are here only for the old
+// deploy-prod condition in "the simulation reproduces the skip ...", from the
+// time when the ARNs were variables.
 const fullVars = {
   DEV_AUTO_APPLY: 'true',
   TF_STATE_BUCKET: 'devop2-tfstate-a1b2c3',
@@ -641,10 +641,10 @@ test('deploy-prod waits for review whenever plan-prod found changes, also while 
       expected: { 'deploy-dev': 'skipped', 'plan-prod': 'skipped', 'deploy-prod': 'skipped' },
     },
     {
-      name: 'variables not set yet',
+      name: 'variable TF_STATE_BUCKET not set yet',
       scenario: {
         event: 'push',
-        vars: { TF_STATE_BUCKET: '', AWS_PLAN_ROLE_ARN: '', AWS_APPLY_DEV_ROLE_ARN: '', AWS_APPLY_PROD_ROLE_ARN: '' },
+        vars: { TF_STATE_BUCKET: '' },
         prodChanges: true,
       },
       expected: { 'deploy-dev': 'skipped', 'plan-prod': 'skipped', 'deploy-prod': 'skipped' },

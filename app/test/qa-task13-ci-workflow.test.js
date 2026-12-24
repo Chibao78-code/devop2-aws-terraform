@@ -156,14 +156,11 @@ test('every action is pinned to a full commit SHA with its version in a comment'
     }
     shaOf.set(action, sha);
   }
-});
-
-test('configure-aws-credentials is the commit of tag v6.3.3', () => {
-  // GitHub API, GET /repos/aws-actions/configure-aws-credentials/git/ref/tags/v6.3.3,
-  // read 2026-12-22: object.type "commit", object.sha below.
-  const line = workflowLines().find((l) => l.includes('aws-actions/configure-aws-credentials@'));
-  assert.ok(line, 'the plan job must use aws-actions/configure-aws-credentials');
-  assert.match(line, /aws-actions\/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6\.3\.3$/);
+  // The exact SHA is not written here: Dependabot updates the SHA and the tag
+  // comment together, and its pull request must pass the checks. The
+  // reviewer checks that the new SHA is the commit of the new tag.
+  assert.ok(uses.some((line) => /aws-actions\/configure-aws-credentials@/.test(line)),
+    'the plan job uses aws-actions/configure-aws-credentials');
 });
 
 test('no ${{ }} expression is written into a run script', () => {
@@ -186,13 +183,15 @@ test('only the plan job may request an OIDC token', () => {
     ['contents: read', 'id-token: write']);
 });
 
-test('the plan job needs checks and runs only for this repository, with both variables, not for Dependabot', () => {
+test('the plan job needs checks and runs only for this repository, with the state bucket variable, not for Dependabot', () => {
   const plan = jobLines('plan');
   assert.ok(plan.includes('    needs: checks'));
   assert.ok(plan.includes('    if: >-'), 'a folded if expression');
   const condition = childLines(plan, '    if: >-').map((l) => l.trim()).join(' ');
+  // The role ARN is a secret, which a job-level if cannot read, so the
+  // variable TF_STATE_BUCKET is the switch of the job.
   assert.equal(condition,
-    "vars.TF_STATE_BUCKET != '' && vars.AWS_PLAN_ROLE_ARN != '' && " +
+    "vars.TF_STATE_BUCKET != '' && " +
     'github.event.pull_request.head.repo.full_name == github.repository && ' +
     "github.actor != 'dependabot[bot]'");
   // matrix is not available in jobs.<job_id>.if (GitHub docs, Contexts
@@ -214,7 +213,12 @@ test('the plan job runs bash, so a failed terraform plan fails the pipe into tee
   const scripts = runScripts(plan);
   const planStep = scripts.find((s) => /terraform plan/.test(s.text));
   assert.ok(planStep, 'a terraform plan step');
-  assert.match(planStep.text, /^terraform plan -input=false -no-color -lock-timeout=60s \| tee plan\.txt$/);
+  // -lock=false: the plan saves nothing, and a cancelled run cannot leave a
+  // lock behind. The exit code of terraform is kept and ends the step after
+  // workflow commands are turned on again.
+  const code = planStep.text.split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+  assert.ok(code.includes('terraform plan -input=false -no-color -lock=false | tee plan.txt || exit_code=$?'), planStep.text);
+  assert.equal(code[code.length - 1], 'exit "${exit_code}"', 'a failed plan still fails the step');
   for (const script of scripts) {
     assert.equal(/\|\|\s*true|set \+e|set \+o pipefail|continue-on-error/.test(script.text), false,
       `ci.yml:${script.line} must not hide a failure`);
@@ -228,15 +232,19 @@ test('the credentials step masks the account ID before any Terraform step', () =
   const credentials = at(/uses: aws-actions\/configure-aws-credentials@/);
   const mask = at(/echo "::add-mask::\$\{account_id\}"/);
   const init = at(/run: terraform init /);
-  const planRun = at(/run: terraform plan /);
+  const planRun = at(/^\s+terraform plan /);
   const summary = at(/sed -E /);
   assert.ok(credentials > 0 && credentials < mask && mask < init && init < planRun && planRun < summary,
     'order: credentials, add-mask, init, plan, summary');
   assert.ok(plan.includes('          mask-aws-account-id: true'));
-  assert.ok(plan.includes('          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}'));
+  // The ARN holds the account ID, and the runner prints the inputs of the
+  // step in the log before the action masks the account ID; a secret is
+  // masked there, a variable is not (GitHub docs, Variables).
+  assert.ok(plan.includes('          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}'));
   assert.ok(plan.includes('          aws-region: ap-southeast-1'));
-  assert.equal(plan.some((line) => /aws-access-key-id|aws-secret-access-key|secrets\./.test(line)), false,
-    'no access key and no secret');
+  assert.equal(plan.some((line) => /aws-access-key-id|aws-secret-access-key/.test(line)), false, 'no access key');
+  assert.deepEqual(plan.filter((line) => /secrets\./.test(line)).map((l) => l.trim()),
+    ['role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}'], 'the role ARN is the only secret');
   assert.ok(plan.includes('          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}'));
   assert.ok(plan.includes('        run: terraform init -input=false -backend-config="bucket=${TF_STATE_BUCKET}"'));
   assert.equal(plan.some((line) => /upload-artifact|-out=/.test(line)), false, 'no plan file is saved or uploaded');
