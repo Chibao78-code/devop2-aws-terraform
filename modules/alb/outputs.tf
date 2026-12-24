@@ -19,13 +19,25 @@ output "alb_zone_id" {
 }
 
 output "target_group_arn" {
-  description = "ARN of the app target group. The Auto Scaling Group (Task 9) registers its instances here."
+  description = "ARN of the app target group. The Auto Scaling Group (Task 9) registers its instances here. Available only after the listener exists, so the target group is attached to the load balancer before anything uses it."
   value       = aws_lb_target_group.app.arn
+
+  # The listener attaches the target group to the load balancer. The group
+  # registers instances in the target group, and the target tracking policy
+  # names the load balancer and the target group in its resource label (EC2
+  # Auto Scaling API reference, PredefinedMetricSpecification). Whether AWS
+  # accepts that label before the listener exists is not documented, and
+  # Terraform could otherwise create the listener, the group and the policy
+  # in parallel. Waiting for the listener removes the question, and
+  # instances register only in a target group that the load balancer uses.
+  depends_on = [aws_lb_listener.http]
 }
 
 output "target_group_arn_suffix" {
-  description = "ARN suffix of the app target group (targetgroup/<name>/<id>), the TargetGroup dimension of its CloudWatch metrics (Tasks 10 and 12)."
+  description = "ARN suffix of the app target group (targetgroup/<name>/<id>), the TargetGroup dimension of its CloudWatch metrics (Tasks 10 and 12). Available only after the listener exists, like target_group_arn."
   value       = aws_lb_target_group.app.arn_suffix
+
+  depends_on = [aws_lb_listener.http]
 }
 
 # The outputs below are read from the resources, not from the inputs, so a

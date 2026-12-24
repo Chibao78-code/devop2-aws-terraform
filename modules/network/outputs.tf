@@ -9,8 +9,21 @@ output "vpc_cidr" {
 }
 
 output "public_subnet_ids" {
-  description = "IDs of the public subnets, in the order of azs."
+  description = "IDs of the public subnets, in the order of azs. Available only after the public route to the internet gateway and the route table associations exist, so an internet-facing load balancer that uses them is created after the gateway is attached."
   value       = [for az in var.azs : aws_subnet.public[az].id]
+
+  # An internet-facing load balancer depends on the internet gateway being
+  # attached to the VPC of its subnets (AWS CloudFormation Template
+  # Reference, DependsOn attribute, "When a DependsOn attribute is required":
+  # load balancers with public addresses depend on the VPC-gateway
+  # attachment). The subnet IDs are known before the gateway is attached, so
+  # the load balancer would otherwise be created in parallel with it.
+  # aws_route.public references the gateway, so waiting for the route also
+  # waits for the gateway.
+  depends_on = [
+    aws_route.public,
+    aws_route_table_association.public,
+  ]
 }
 
 # The CIDR blocks are read from the subnets, not from the input lists, so a

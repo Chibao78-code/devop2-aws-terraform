@@ -56,8 +56,8 @@ The ranges come from the provider documentation of `aws_lb_target_group` (v6.75.
 | `alb_arn` | ARN of the load balancer (contains the account ID) |
 | `alb_arn_suffix` | `app/<name>/<id>`, the CloudWatch dimension for the scaling policy (Task 10) and the alarms (Task 12) |
 | `alb_zone_id` | Canonical hosted zone ID, for a Route 53 alias record (Task 17) |
-| `target_group_arn` | ARN of the target group; the Auto Scaling Group (Task 9) uses it |
-| `target_group_arn_suffix` | `targetgroup/<name>/<id>`, the CloudWatch dimension (Tasks 10 and 12) |
+| `target_group_arn` | ARN of the target group; the Auto Scaling Group (Task 9) uses it. The output waits for the listener, so the group and the scaling policy are created only after the target group is attached to the load balancer |
+| `target_group_arn_suffix` | `targetgroup/<name>/<id>`, the CloudWatch dimension (Tasks 10 and 12). Waits for the listener like `target_group_arn` |
 | `deletion_protection` | Whether deletion protection is on, read from the load balancer |
 | `subnet_ids` | Subnets of the load balancer, read from the load balancer |
 | `security_group_ids` | Security groups of the load balancer, read from the load balancer |
