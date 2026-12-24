@@ -16,6 +16,9 @@ override.tf.json
 *_override.tf.json
 # Shared modules do not pin provider versions for their callers, so their lock
 # files are not committed. Root lock files (bootstrap/, envs/*) ARE committed.
+# In CI each module test therefore resolves the newest provider that the
+# module constraints allow, which can be newer than the one in a local module
+# lock file that an earlier init left behind.
 modules/**/.terraform.lock.hcl
 # Local Terraform CLI configuration.
 .terraformrc
