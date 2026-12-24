@@ -86,11 +86,11 @@ Every module has its own README with inputs, outputs and tests (`tests/*.tftest.
 | CD (`.github/workflows/cd.yml`) | Push to `main`, manual run | `deploy-dev` deploys `dev` while the repository variable `DEV_AUTO_APPLY` is `true`. `plan-prod` plans `prod` with the read-only role and, when the plan has changes, uploads it encrypted, for one day. `deploy-prod` waits for a reviewer in the GitHub environment `prod`, then deploys exactly that plan |
 | Drift detection (`.github/workflows/drift.yml`) | Daily at 01:17 UTC (`17 1 * * *`), manual run | `drift` plans `dev` and `prod` and opens or updates the issue `Drift detected: <env>` when the plan has changes |
 
-Every job that calls AWS gets short-lived credentials through the GitHub OIDC token of the job; GitHub stores no AWS access key. Each job is skipped until the owner sets its repository variables.
+Every job that calls AWS gets short-lived credentials through the GitHub OIDC token of the job; GitHub stores no AWS access key. The ARNs of the CI roles are repository secrets, because each holds the account ID and GitHub prints the inputs of a step in the public log, where it masks secrets but not variables. A job condition cannot read secrets, so each job is skipped until the owner sets the repository variable `TF_STATE_BUCKET`. The plans of pull requests and of the drift check take no state lock (`-lock=false`), so a cancelled run leaves none behind.
 
 ## Tools and versions
 
-Terraform 1.17.3; AWS provider `~> 6.0` (6.75.0 in the lock files), `hashicorp/archive` `~> 2.0` (2.8.1) in `envs/*` and `hashicorp/random` `~> 3.0` (3.9.1) in `bootstrap/`; TFLint 0.66.0 with the AWS ruleset 0.50.0; Checkov 3.4.15; Node.js 24 for the app. CI installs the same versions.
+Terraform 1.17.3; AWS provider `~> 6.0` (6.75.0 in the lock files), `hashicorp/archive` `~> 2.0` (2.8.1) in `envs/*` and `hashicorp/random` `~> 3.0` (3.9.1) in `bootstrap/`; TFLint 0.66.0 with the AWS ruleset 0.50.0; Checkov 3.4.15; Node.js 24 for the app. CI installs the same tool versions and uses the lock files of the roots. The modules have no lock file in Git, so their tests in CI use the newest provider that the module constraints allow, and pip resolves the dependencies of Checkov on every run.
 
 Run every check locally from the repository root:
 

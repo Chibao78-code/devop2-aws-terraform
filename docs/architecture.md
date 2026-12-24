@@ -278,14 +278,15 @@ sequenceDiagram
 Pull request (`.github/workflows/ci.yml`):
 
 - `checks` runs `scripts/check.ps1` on `ubuntu-26.04` with Terraform 1.17.3, TFLint 0.66.0, Checkov 3.4.15 and Node.js 24. The ruleset of `main`, which the owner creates, requires this check.
-- `plan` runs after `checks`, with a matrix of `dev` and `prod`. Only this job has `id-token: write`. Its OIDC token has the subject `<prefix>:pull_request`, one of the two subjects that `devop2-ci-plan` trusts; `<prefix>` is `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`. The job masks the account ID, replaces every account ID in the plan text with `sed`, writes the plan to the job summary and saves no plan file. It is skipped until `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` exist, for pull requests from forks and for runs triggered by Dependabot.
+- `plan` runs after `checks`, with a matrix of `dev` and `prod`. Only this job has `id-token: write`. Its OIDC token has the subject `<prefix>:pull_request`, one of the two subjects that `devop2-ci-plan` trusts; `<prefix>` is `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`. The ARN of the role comes from the repository secret `AWS_PLAN_ROLE_ARN`, because the runner prints step inputs in the public log and masks only secrets there. The job masks the account ID, plans with `-lock=false` (it saves nothing, so a cancelled run leaves no lock), replaces every account ID in the plan text with `sed`, writes the plan to the job summary and saves no plan file. It is skipped until the repository variable `TF_STATE_BUCKET` exists, for pull requests from forks, for runs triggered by Dependabot and after a failed `checks`.
 
 Merge (`.github/workflows/cd.yml`, on push to `main` and on a manual run):
 
 - `deploy-dev` runs in the GitHub environment `dev` only while the repository variable `DEV_AUTO_APPLY` is `true`. Its token subject is `<prefix>:environment:dev`, the only subject of `devop2-ci-apply-dev`. It saves a plan and deploys that file.
 - `plan-prod` runs without an environment, so it gets `<prefix>:ref:refs/heads/main` and the read-only role. It runs when `deploy-dev` succeeded or was skipped, not when it failed. After a push it skips the plan while the prod state is empty; a manual run plans prod even from an empty state. With `-detailed-exitcode`, exit code 2 means changes. Then it packs `tfplan` and `build/` with `tar`, encrypts the archive with `openssl enc -aes-256-cbc -pbkdf2` and the secret `PLAN_ENCRYPTION_KEY`, and uploads only the encrypted file with `retention-days: 1`.
 - `deploy-prod` runs only when `plan-prod` found changes. It runs in the GitHub environment `prod`, which has Required reviewers, so it waits for an approval. Then it gets `<prefix>:environment:prod` and `devop2-ci-apply-prod`, downloads and decrypts the plan and deploys exactly that file. If the state changed after the plan, Terraform refuses the stale plan.
-- The concurrency groups `cd-dev` and `cd-prod` never cancel a running deployment.
+- The concurrency groups `cd-dev` and `cd-prod` never cancel a running deployment. A manual cancel or the 60-minute `timeout-minutes` can, and Terraform cannot stop cleanly then (`docs/runbook.md`, "A deployment job was cancelled or timed out (Task 16)").
+- The role ARNs are the repository secrets `AWS_APPLY_DEV_ROLE_ARN`, `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_PROD_ROLE_ARN`; the repository variable `TF_STATE_BUCKET` switches the jobs on, because a job condition cannot read secrets. Every plan and deployment step turns workflow commands off while Terraform prints values read from AWS.
 
 [ADR 0005](adr/0005-github-oidc-for-ci.md) covers OIDC and the plan role, [ADR 0006](adr/0006-ci-apply-roles-and-plan-encryption.md) the deployment roles, the boundary and the encrypted plan. `docs/runbook.md`, "CD deployments (Task 14)", has the one-time setup and the approval steps.
 
@@ -328,7 +329,7 @@ flowchart TB
 - A torn-down environment (empty state) is skipped, so it does not report a full create every day.
 - Exit code 2 keeps the job green and opens the issue `Drift detected: <env>`, or adds a comment when that issue is open. The issue holds the plan with every account ID replaced. Only a failure of the check itself makes the job red.
 - No step closes an issue; the engineer follows `docs/runbook.md`, "Handling drift (Task 15)", and CloudTrail Event history shows who made the change.
-- The plan is a normal plan, so it also reports code on `main` that is not deployed yet and a newer AMI ([ADR 0009](adr/0009-drift-detection.md)). It sees only resources in the state.
+- The plan is a normal plan, so it also reports code on `main` that is not deployed yet and a newer AMI ([ADR 0009](adr/0009-drift-detection.md)). It sees only resources in the state. It takes no state lock (`-lock=false`), so it never blocks a deployment, and a plan that runs during a deployment can report the changes of that deployment.
 
 ## 6. Security layers
 

@@ -113,21 +113,39 @@ terraform init -backend-config=backend.hcl
 
 ## CI plans for pull requests (Task 13)
 
-The job `plan` of `.github/workflows/ci.yml` plans dev and prod for every pull request from this repository and writes each plan to the job summary. It gets AWS credentials of the read-only role `devop2-ci-plan` through the OIDC token of the job (ADR 0005). It is skipped until both repository variables below exist.
+The job `plan` of `.github/workflows/ci.yml` plans dev and prod for pull requests from this repository and writes each plan to the job summary. It gets AWS credentials of the read-only role `devop2-ci-plan` through the OIDC token of the job (ADR 0005).
 
-Set the variables once, after `bootstrap/` is deployed. In GitHub: **Settings**, **Secrets and variables**, **Actions**, tab **Variables**, **New repository variable**:
+The job is skipped, not failed, in these cases (the `if` and `needs` of the job in `ci.yml`):
 
-| Name | Value |
-|---|---|
-| `TF_STATE_BUCKET` | `terraform output -raw state_bucket_name` in `bootstrap/` |
-| `AWS_PLAN_ROLE_ARN` | `terraform output -raw ci_plan_role_arn` in `bootstrap/` |
+- The repository variable `TF_STATE_BUCKET` is not set. It is the switch of the job: the role ARN is a secret, and a job condition can read variables but not secrets ([GitHub docs, contexts reference](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts), "Context availability", read 2026-12-24).
+- The pull request comes from a fork. Such a run gets no write permission and therefore no OIDC token.
+- The run was triggered by Dependabot. The condition reads `github.actor`, the account that triggered the first run of the workflow, and a re-run keeps that actor ([GitHub docs, contexts reference](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts), `github.actor`), so **Re-run jobs** on a Dependabot pull request stays skipped. To get a plan for it, push a commit to its branch, or close and reopen the pull request yourself: you are then the actor.
+- The job `checks` failed: `plan` runs after it (`needs: checks`). Fix `checks` first.
 
-Both are variables, not secrets: neither is a credential. The role ARN contains the account ID, so copy it straight from the terminal into the form, and never into a file. Both outputs of `bootstrap/` that hold an ARN are marked sensitive; `-raw` prints them anyway.
+Set the variable and the secret once, after `bootstrap/` is deployed. Create the secret first: the variable turns the job on, and a job that starts while the secret is missing fails at **Configure AWS credentials**. In GitHub: **Settings**, **Secrets and variables**, **Actions**, then:
+
+- tab **Secrets**, **New repository secret**:
+
+  | Name | Value |
+  |---|---|
+  | `AWS_PLAN_ROLE_ARN` | `terraform output -raw ci_plan_role_arn` in `bootstrap/` |
+
+- tab **Variables**, **New repository variable**:
+
+  | Name | Value |
+  |---|---|
+  | `TF_STATE_BUCKET` | `terraform output -raw state_bucket_name` in `bootstrap/` |
+
+The role ARN is not a credential, but it holds the account ID, and the runner prints the inputs of every step at the top of its log, which is public in this repository, before the AWS action can mask the account ID. GitHub masks a secret there and prints a variable as it is ([GitHub docs, variables](https://docs.github.com/en/actions/concepts/workflows-and-actions/variables), read 2026-12-24). The bucket name holds no account ID, so it stays a variable. Copy the ARN straight from the terminal into the form, and never into a file. Both outputs of `bootstrap/` that hold an ARN are marked sensitive; `-raw` prints them anyway.
+
+The plan runs with `-lock=false`. It saves no plan file and writes nothing, and a new push to the pull request cancels a running plan (`cancel-in-progress`), which gives Terraform no time to release a lock; without a lock, a cancelled plan leaves nothing behind. Without a lock, a plan that runs while a deployment of the same environment runs can show the changes that the deployment is making. Run the job again after the deployment.
+
+Keep `plan` out of the required checks of the ruleset of `main`; only `checks` is required. A job that its condition skips reports its status as success and does not block a merge, even when it is a required check ([GitHub docs, using conditions to control job execution](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), read 2026-12-24). While `plan` is skipped, a required `plan` would therefore protect nothing, and once it runs it would make every merge, also one that changes only documentation, depend on AWS and the plan role being reachable.
 
 If the job fails:
 
+- An error at **Configure AWS credentials** that names no role (exact text to verify): the secret `AWS_PLAN_ROLE_ARN` is missing or empty while `TF_STATE_BUCKET` is set.
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the `sub` of the token matches neither subject of the trust policy. Compare the trust policy (IAM console, role `devop2-ci-plan`, **Trust relationships**) with `github_oidc_subject_prefix` in `bootstrap/terraform.tfvars`; the prefix holds the owner and repository names and IDs, so it changes when the repository is renamed (repository name), transferred (owner name and owner ID) or created again (repository ID).
-- `Error acquiring the state lock` after 60 seconds: another run holds the lock of that environment, or a cancelled run left it. Wait for the other run, or remove a stale lock as described in "Verify state locking".
 - `AccessDenied` during the plan: the read is not covered by `ReadOnlyAccess`. Note the action from the error and tell the tech lead; do not widen the role by hand, because the exclusive policy resources remove any policy that is not in the code.
 
 ## CD deployments (Task 14)
@@ -140,7 +158,7 @@ If the job fails:
 | `plan-prod` | `devop2-ci-plan` (read-only) | none | after `deploy-dev` succeeded or was skipped, never after a failed `deploy-dev`; after a push it makes no plan while the prod state is empty, a manual run always plans |
 | `deploy-prod` | `devop2-ci-apply-prod` | `prod` (Required reviewers) | `plan-prod` succeeded and found changes, also while `deploy-dev` is skipped; it then waits for a reviewer |
 
-Every job is skipped until its repository variables exist, and on any branch other than `main`.
+Every job is skipped until the repository variable `TF_STATE_BUCKET` exists, and on any branch other than `main`. The role ARNs are repository secrets (see "CI plans for pull requests (Task 13)" for why); a job condition cannot read secrets, so the variable is the switch. Create the secrets of the roles before the variable: a job that starts while its secret is missing fails at **Configure AWS credentials**.
 
 ### One-time setup
 
@@ -148,15 +166,22 @@ After `bootstrap/` is deployed with the Task 14 roles:
 
 1. **Settings**, **Environments**, **New environment** `dev`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add the rule `main`. No reviewer.
 2. **New environment** `prod`. Under **Required reviewers**, add yourself. Leave **Prevent self-review** unchecked, or nobody can approve, because you work alone. Add the deployment branch rule `main` as for `dev`.
-3. **Settings**, **Secrets and variables**, **Actions**, tab **Variables**:
+3. **Settings**, **Secrets and variables**, **Actions**, tab **Secrets**, **New repository secret**, one for each role:
 
    | Name | Value |
    |---|---|
    | `AWS_APPLY_DEV_ROLE_ARN` | `terraform output -raw ci_apply_dev_role_arn` in `bootstrap/` |
    | `AWS_APPLY_PROD_ROLE_ARN` | `terraform output -raw ci_apply_prod_role_arn` in `bootstrap/` |
+
+   `AWS_PLAN_ROLE_ARN` exists since Task 13. Copy each ARN straight from the terminal into the form, never into a file. GitHub never shows a secret value again; to change one, save a new value over it.
+
+   Then tab **Variables**, **New repository variable**:
+
+   | Name | Value |
+   |---|---|
    | `DEV_AUTO_APPLY` | `false` until you start a session |
 
-   `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` exist since Task 13. Copy each ARN straight from the terminal into the form, never into a file.
+   `TF_STATE_BUCKET` exists since Task 13.
 4. Tab **Secrets**, **New repository secret** `PLAN_ENCRYPTION_KEY`: a random value, generated in PowerShell and copied to the clipboard without being shown or saved:
 
    ```powershell
@@ -190,6 +215,7 @@ While the prod state is empty, a push to `main` makes `plan-prod` write "skipped
 
 ### If a job fails
 
+- An error at **Configure AWS credentials** that names no role (exact text to verify): the secret of that job's role (`AWS_APPLY_DEV_ROLE_ARN`, `AWS_PLAN_ROLE_ARN` or `AWS_APPLY_PROD_ROLE_ARN`) is missing or empty. Create it (step 3 above), then re-run the failed jobs as described in the last bullet.
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity` in `deploy-dev` or `deploy-prod`: the job did not run in the GitHub environment of the same name, or the environment does not allow the branch. Check the environment name in the job and the deployment branch rule.
 - `AccessDenied` for an `iam:` action during a deployment: the action is missing from the inline policy `manage-workload-roles` (ADR 0006). Note the action and tell the tech lead; the fix is a change in `bootstrap/`, never a wider policy by hand.
 - `AccessDenied` with `explicit deny` on a bootstrap resource (the state or artifacts bucket settings, the alert key or topic, `/devop2/artifacts-bucket-name`, the budget, a `devop2-ci-*` role or the OIDC provider) or on an account setting (the S3 Block Public Access of the account, the cost allocation tags): the inline policy `protect-bootstrap` blocked it on purpose. An environment must not change bootstrap resources or account settings; move the change into `bootstrap/` and deploy it by hand.
@@ -197,7 +223,35 @@ While the prod state is empty, a push to `main` makes `plan-prod` write "skipped
 - `Saved plan is stale` (or similar) in `deploy-prod`: the prod state changed after `plan-prod`. Run the workflow again to get a new plan, and review that one.
 - `bad decrypt` in `deploy-prod`: `PLAN_ENCRYPTION_KEY` changed between the two jobs, or the artifact is damaged. Run the workflow again.
 - `The repository secret PLAN_ENCRYPTION_KEY is not set` in `plan-prod`: create the secret (step 4 above).
-- `Error acquiring the state lock`: another run or a local Terraform holds the lock; see "Verify state locking". A `deploy-dev` that starts during a drift run of dev can fail with "Error acquiring the state lock": the drift plan holds the lock for the whole plan, and `deploy-dev` waits only 60 seconds (`-lock-timeout=60s`). After the drift run has ended, open the failed CD run, select **Re-run jobs**, click **Re-run failed jobs**, then **Re-run jobs**. GitHub runs `deploy-dev` again with the commit and ref of the original push, and also re-runs the jobs that depend on it, `plan-prod` and `deploy-prod`; a run can be re-run up to 30 days after it started ([GitHub docs, re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs), read 2026-12-22). A re-run is another attempt of the same run, which the push started, so `plan-prod` still skips an empty prod state (that `github.event_name` stays `push` in a re-run is to verify on the first case). Do not start a new run with **Run workflow** for this: a manual run is the request to build prod, so while prod is torn down it plans a full create of prod and `deploy-prod` waits for an approval; reject that approval if it happens. If a newer CD run has started since, let that run deploy dev instead: a re-run uses the commit of its own push, so a re-run of an older run deploys older code to dev.
+- A `deploy-dev` or `deploy-prod` that was cancelled, or that reached its `timeout-minutes` of 60, while it deployed: follow "A deployment job was cancelled or timed out (Task 16)" before anything else runs Terraform in that environment.
+- `Error acquiring the state lock`: another deployment, `plan-prod` or a local Terraform holds the lock of that environment; see "Verify state locking". The plans of pull requests and of the drift check take no lock (`-lock=false`), so they never cause this error. A lock that stays after its run has ended was left by a cancelled or timed-out job: see "A deployment job was cancelled or timed out (Task 16)". When the other holder has finished, open the failed CD run, select **Re-run jobs**, click **Re-run failed jobs**, then **Re-run jobs**. GitHub runs `deploy-dev` again with the commit and ref of the original push, and also re-runs the jobs that depend on it, `plan-prod` and `deploy-prod`; a run can be re-run up to 30 days after it started ([GitHub docs, re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs), read 2026-12-22). A re-run is another attempt of the same run, which the push started, so `plan-prod` still skips an empty prod state (that `github.event_name` stays `push` in a re-run is to verify on the first case). Do not start a new run with **Run workflow** for this: a manual run is the request to build prod, so while prod is torn down it plans a full create of prod and `deploy-prod` waits for an approval; reject that approval if it happens. If a newer CD run has started since, let that run deploy dev instead: a re-run uses the commit of its own push, so a re-run of an older run deploys older code to dev.
+
+## A deployment job was cancelled or timed out (Task 16)
+
+Do not cancel a running `deploy-dev` or `deploy-prod`, and do not let one reach its `timeout-minutes` of 60: let it end, even when it seems slow. The concurrency groups `cd-dev` and `cd-prod` never cancel a running deployment, but **Cancel workflow** on the run page and `timeout-minutes` do. A `deploy-prod` that still waits for review has not started: rejecting it, or cancelling the run at that point, changes nothing in AWS.
+
+Why: to cancel a step, the runner sends `SIGINT` to the entry process of the step, which is `bash` for a `run` step, not Terraform. If the process has not ended after 7500 ms, the runner sends `SIGTERM`, waits 2500 ms more, then kills the process tree ([GitHub docs, workflow cancellation reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation), read 2026-12-24). About 10 seconds is too short for Terraform to finish the AWS calls that are in flight (creating a NAT gateway or a load balancer takes minutes) and to write its final state, so the workflows do not try to pass the signal on. After a cancelled or timed-out deployment:
+
+- the lock object `<env>/terraform.tfstate.tflock` stays in the state bucket, so every later deployment, `plan-prod` and local `terraform plan` of that environment fails with `Error acquiring the state lock`;
+- resources that Terraform created after its last write of the state can be missing from the state, while they exist in AWS and may bill, for example a NAT gateway.
+
+A cancelled `plan-prod` can leave the lock of prod behind too, but it changes nothing in AWS, so steps 1 to 3 below are enough.
+
+Recovery, by the engineer together with the tech lead:
+
+1. Check that nothing else runs Terraform in that environment: **Actions** shows no CD run in progress or queued, no drift run is still running (it takes no lock, but let it end), and no Terraform runs on your machine. Set `DEV_AUTO_APPLY` to `false`, so that no merge starts a deployment meanwhile.
+2. Sign in, then read the lock from the error of a local plan (read-only). For prod use `envs\prod`:
+
+   ```powershell
+   Set-Location "C:\Users\a\Downloads\New folder\devop2-aws-terraform\envs\dev"
+   terraform init -backend-config=backend.hcl
+   terraform plan
+   ```
+
+   The plan fails with `Error acquiring the state lock` and prints the lock info, among it `ID`, `Who` and `Created`. Check that `Created` matches the time of the cancelled job and that `Who` is a GitHub runner, not your machine. Note the `ID`.
+3. Remove the stale lock as in "Verify state locking (Task 2)", with the `ID` from step 2 (**changes the state**; the engineer runs it).
+4. Run `terraform plan` again (read-only) and read it line by line with the tech lead. A resource that exists in AWS but not in the state shows as `+` create. Deploying that plan would fail on a name that already exists (for example `devop2-<env>-alb`, the launch template or the IAM role `devop2-<env>-app`) or create a second copy that bills. Stop and ask the tech lead before any deployment: bringing such a resource back into the state is a separate change that the tech lead plans and reviews.
+5. When the plan shows only the changes of the cancelled deployment and no duplicate, deploy them the normal way: re-run the failed CD jobs (see "If a job fails" in "CD deployments (Task 14)"), or from your machine as in "Rollback (Task 16)" (**changes AWS**).
 
 ## Verify state locking (Task 2)
 
@@ -510,13 +564,40 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
 
 ### Confirm the email subscription
 
-After the first deployment of `bootstrap/` with `TF_VAR_alert_email` set, AWS Notifications sends an email with the subject "AWS Notification - Subscription Confirmation". Click **Confirm subscription**. Terraform cannot do it. Check, read-only:
+After the first deployment of `bootstrap/` with `TF_VAR_alert_email` set, AWS Notifications sends an email with the subject "AWS Notification - Subscription Confirmation". Click **Confirm subscription**, or use the safer way below. Terraform cannot do it. Check, read-only:
 
 ```powershell
 aws sns list-subscriptions --region ap-southeast-1 --query "Subscriptions[?Protocol=='email'].[Protocol,contains(SubscriptionArn, 'PendingConfirmation')]" --output table
 ```
 
 The second column must be `False`. While it is `True`, no alarm email arrives. After a change of `TF_VAR_alert_email`, the new address must confirm again (whether the plan replaces the subscription or updates it in place: to verify in the plan).
+
+#### Optional: confirm so that unsubscribing needs AWS credentials
+
+Every alarm email holds an unsubscribe link. After a confirmation by the link, one click on that link, by a person or by a mail scanner that opens links, ends the subscription without any credentials, and no alarm email arrives any more. The `Deny` of `sns:Unsubscribe` in `protect-bootstrap` binds the CI roles only, not that link. A confirmation through the API with the flag `--authenticate-on-unsubscribe true` and a signed request changes this: then only the topic owner and the subscription owner can unsubscribe the address, and unsubscribing requires AWS authentication ([AWS CLI reference, `confirm-subscription`](https://docs.aws.amazon.com/cli/latest/reference/sns/confirm-subscription.html), read 2026-12-24). The owner chooses; the click above is enough for the alerts to work. Choose before you click anything in the confirmation email:
+
+1. In the confirmation email, copy the address of the **Confirm subscription** link (right-click, copy the link) without opening it. The token is the value after `Token=`, up to the next `&` or the end of the address. The token is short-lived, so go on right away.
+2. Find the topic ARN (read-only). `$topic` holds the account ID: do not paste it.
+
+   ```powershell
+   $topic = aws sns list-topics --query "Topics[?ends_with(TopicArn, ':devop2-alerts')].TopicArn | [0]" --output text --region ap-southeast-1
+   ```
+
+3. Confirm, signed in as `devop2-admin` (**changes AWS**; the engineer runs it):
+
+   ```powershell
+   aws sns confirm-subscription --topic-arn $topic --token "<token from step 1>" --authenticate-on-unsubscribe true --region ap-southeast-1
+   ```
+
+   The output is the subscription ARN, which holds the account ID: do not paste it.
+4. Check, read-only. The `list-subscriptions` command above shows `False`, and the subscription attribute `ConfirmationWasAuthenticated`, `true` when the confirmation request was authenticated ([SNS API reference, GetSubscriptionAttributes](https://docs.aws.amazon.com/sns/latest/api/API_GetSubscriptionAttributes.html), read 2026-12-24), prints `true`:
+
+   ```powershell
+   $sub = aws sns list-subscriptions-by-topic --topic-arn $topic --query "Subscriptions[?Protocol=='email'].SubscriptionArn | [0]" --output text --region ap-southeast-1
+   aws sns get-subscription-attributes --subscription-arn $sub --query "Attributes.ConfirmationWasAuthenticated" --output text --region ap-southeast-1
+   ```
+
+If you already confirmed by the link, run the `list-subscriptions` check above now and then: it shows whether the address is still subscribed.
 
 ### Check the alarms of an environment
 
@@ -585,7 +666,7 @@ Drift is a difference between the code on `main` and the resources in AWS. `.git
 
 The job stays green on drift: the issue is the alert, and a red run always means that the check itself failed.
 
-The workflow needs the repository variables `TF_STATE_BUCKET` and `AWS_PLAN_ROLE_ARN` (see "CI plans for pull requests (Task 13)"); it is skipped until both exist. GitHub runs it only from `main`: a schedule runs on the latest commit of the default branch, and **Run workflow** appears only when the workflow file is on the default branch ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule` and `workflow_dispatch`, read 2026-12-22). A schedule may start late when GitHub is busy. GitHub names the start of every hour as a high-load time, when scheduled runs can be delayed and, under enough load, some queued jobs are dropped; that is why the cron runs at minute 17, not at minute 0 ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule`, read 2026-12-22). A dropped run shows no failure and sends no message: it is missing from the list of runs on **Actions**, **Drift detection**, and that day has no check. If a day has no scheduled run, start one by hand. In a public repository GitHub disables a scheduled workflow after 60 days without repository activity; re-enable it on the workflow page (**Actions**, **Drift detection**, **Enable workflow**).
+The workflow needs the repository variable `TF_STATE_BUCKET` and the repository secret `AWS_PLAN_ROLE_ARN` (see "CI plans for pull requests (Task 13)"); it is skipped until the variable exists. The plan runs with `-lock=false`: it saves nothing and writes nothing, so a cancelled or timed-out drift run cannot leave a lock that blocks a deployment, and a deployment never makes a drift run fail on the lock. GitHub runs it only from `main`: a schedule runs on the latest commit of the default branch, and **Run workflow** appears only when the workflow file is on the default branch ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule` and `workflow_dispatch`, read 2026-12-22). A schedule may start late when GitHub is busy. GitHub names the start of every hour as a high-load time, when scheduled runs can be delayed and, under enough load, some queued jobs are dropped; that is why the cron runs at minute 17, not at minute 0 ([GitHub docs, events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), `schedule`, read 2026-12-22). A dropped run shows no failure and sends no message: it is missing from the list of runs on **Actions**, **Drift detection**, and that day has no check. If a day has no scheduled run, start one by hand. In a public repository GitHub disables a scheduled workflow after 60 days without repository activity; re-enable it on the workflow page (**Actions**, **Drift detection**, **Enable workflow**).
 
 Notifications of a scheduled workflow go to the user who created the workflow; after another user changes the cron syntax, to that user; after the workflow is disabled and enabled again, to the user who enabled it ([GitHub docs, notifications for workflow runs](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs), read 2026-12-22). They report the result of the run. A run that finds drift stays green, so drift itself sends no failure email; only a broken check, a red run, does. The alert for drift is the new issue `Drift detected: <env>`, which reaches you only through the **Watch** setting of the repository and your GitHub notification settings: check them once, so that a new issue sends you a web or email notification.
 
@@ -623,7 +704,8 @@ The workflow runs a normal plan, so it also reports code on `main` that never re
 
 - a merge to `main` while `DEV_AUTO_APPLY` was `false`, so `deploy-dev` was skipped;
 - a prod deployment that is still waiting for review, was rejected, or expired after one day (see "CD deployments (Task 14)");
-- a newer Amazon Linux 2023 AMI. The roots read the AMI ID from the public SSM parameter at every plan, so a new release shows as a new `image_id` in `module.compute.aws_launch_template.this` and a changed Auto Scaling group (ADR 0004). Nobody changed anything in AWS.
+- a newer Amazon Linux 2023 AMI. The roots read the AMI ID from the public SSM parameter at every plan, so a new release shows as a new `image_id` in `module.compute.aws_launch_template.this` and a changed Auto Scaling group (ADR 0004). Nobody changed anything in AWS;
+- a deployment that ran while the drift plan ran. The drift plan takes no lock, so it can show the changes that a running `deploy-dev` or `deploy-prod` was making at that moment. Compare the time of the drift run with the CD runs on **Actions**. Run the drift workflow again after the deployment has ended; when that run reports `No drift`, close the issue with a link to both runs.
 
 ### 4. Decide: revert or adopt
 
