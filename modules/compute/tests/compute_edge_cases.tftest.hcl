@@ -154,10 +154,10 @@ run "boot_steps_in_order" {
 
   assert {
     condition = can(regex(
-      "(?s)\ndnf install -y nodejs24 unzip\n.*\n  useradd --system .*\naws s3 cp .*\nunzip -q -o .*\nchown -R root:root /opt/app\n.*\nln -sfn .*\ncat > /etc/systemd/system/app.service .*\nsystemctl daemon-reload\nsystemctl enable --now app\n",
+      "(?s)\ndnf install -y nodejs24 unzip\n.*\n  useradd --system .*\nuntil aws s3 cp .*\ndone\n.*\nunzip -q -o .*\nchown -R root:root /opt/app\n.*\nln -sfn .*\ncat > /etc/systemd/system/app.service .*\nsystemctl daemon-reload\nsystemctl enable --now app\n",
       output.user_data_script
     ))
-    error_message = "The boot steps must run in order: dnf, useradd, aws s3 cp, unzip, chown, symlink, unit file, daemon-reload, enable --now."
+    error_message = "The boot steps must run in order: dnf, useradd, the release download loop, unzip, chown, symlink, unit file, daemon-reload, enable --now."
   }
 
   # The app user cannot log in and has no home directory.

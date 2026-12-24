@@ -30,7 +30,26 @@ log "downloading s3://${artifacts_bucket_name}/${artifact_key}"
 tmp_zip="$(mktemp --suffix=.zip)"
 # The AWS CLI uses the credentials of the instance role (IMDSv2). The request
 # goes through the S3 gateway endpoint of the VPC.
-aws s3 cp --region '${region}' --only-show-errors 's3://${artifacts_bucket_name}/${artifact_key}' "$tmp_zip"
+#
+# The CLI itself retries only transient and throttling errors (AWS CLI User
+# Guide, "AWS CLI retries"). A brand-new instance profile can still answer
+# AccessDenied for a few seconds, and a short S3 outage would otherwise cost
+# a whole boot cycle: the grace period, failed health checks and a
+# replacement. So the download gets up to 5 attempts, 10 seconds apart.
+# A command in the condition of "until" does not stop the script under
+# set -e and does not run the ERR trap, so the loop decides when to give up,
+# and exit 1 then fails the boot.
+attempt=1
+max_attempts=5
+until aws s3 cp --region '${region}' --only-show-errors 's3://${artifacts_bucket_name}/${artifact_key}' "$tmp_zip"; do
+  if [ "$attempt" -ge "$max_attempts" ]; then
+    log "release download failed $attempt times, giving up"
+    exit 1
+  fi
+  log "release download attempt $attempt of $max_attempts failed, retrying in 10 seconds"
+  attempt=$((attempt + 1))
+  sleep 10
+done
 
 log "unpacking release ${app_version} into $APP_DIR"
 mkdir -p "$APP_DIR"

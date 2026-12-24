@@ -249,7 +249,7 @@ Useful commands inside the session (the shell runs as `ssm-user`, which can use 
 | Command | Shows |
 |---|---|
 | `sudo systemctl status app --no-pager` | Whether the app service runs, and its command line |
-| `sudo journalctl -t devop2-user-data --no-pager` | Each step of the boot script: install, download, unpack, service start, or `failed at line N` |
+| `sudo journalctl -t devop2-user-data --no-pager` | Each step of the boot script: install, download (and each failed download attempt, up to 5), unpack, service start, or `failed at line N` and `release download failed 5 times, giving up` |
 | `sudo journalctl -u app --no-pager` | App log lines (JSON): `started`, `stopped` |
 | `curl -s http://localhost:3000/health` | `{"status":"ok"}` when the app answers |
 | `sudo systemctl restart app` | A clean stop (`"event":"stopped"`) and a new start |

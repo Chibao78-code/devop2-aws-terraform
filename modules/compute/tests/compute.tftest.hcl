@@ -229,8 +229,37 @@ run "user_data_installs_downloads_and_starts_the_app" {
   }
 
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.this.user_data), "aws s3 cp --region 'ap-southeast-1' --only-show-errors 's3://devop2-artifacts-abc123/app/dev/app-0123456789ab.zip'")
-    error_message = "The user data must download s3://<bucket>/<key> with an explicit Region."
+    condition     = strcontains(base64decode(aws_launch_template.this.user_data), "until aws s3 cp --region 'ap-southeast-1' --only-show-errors 's3://devop2-artifacts-abc123/app/dev/app-0123456789ab.zip' \"$tmp_zip\"; do\n")
+    error_message = "The user data must download s3://<bucket>/<key> with an explicit Region, as the condition of a retry loop."
+  }
+
+  # One download command, inside the loop: a command in the condition of
+  # until does not stop the script under set -e, so the loop decides.
+  assert {
+    condition     = length(split("aws s3 cp ", base64decode(aws_launch_template.this.user_data))) == 2
+    error_message = "The user data must run the release download in exactly one place, the retry loop."
+  }
+
+  # Up to 5 attempts, 10 seconds apart, each failure logged under the
+  # journal tag, and the boot fails after the last one.
+  assert {
+    condition = alltrue([
+      for line in [
+        "max_attempts=5\n",
+        "  if [ \"$attempt\" -ge \"$max_attempts\" ]; then\n",
+        "    log \"release download failed $attempt times, giving up\"\n    exit 1\n  fi\n",
+        "  log \"release download attempt $attempt of $max_attempts failed, retrying in 10 seconds\"\n",
+        "  attempt=$((attempt + 1))\n",
+        "  sleep 10\ndone\n",
+      ] :
+      strcontains(base64decode(aws_launch_template.this.user_data), line)
+    ])
+    error_message = "The release download must be retried up to 5 times, 10 seconds apart, log each failed attempt and stop the boot with exit 1 after the last one."
+  }
+
+  assert {
+    condition     = strcontains(base64decode(aws_launch_template.this.user_data), "attempt=1\nmax_attempts=5\nuntil aws s3 cp ")
+    error_message = "The attempt counter must start at 1 right before the loop."
   }
 
   assert {

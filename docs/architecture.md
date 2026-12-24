@@ -215,7 +215,7 @@ sequenceDiagram
 2. cloud-init runs the user data (`modules/compute/templates/user_data.sh.tftpl`) once, as root, with `set -euo pipefail` (`modules/compute/README.md`, "Boot sequence"):
    1. `dnf install -y nodejs24 unzip`. The security group allows TCP 443 out; the request leaves through the NAT gateway, unless the Amazon Linux repositories are reached through the S3 gateway endpoint (to verify, `modules/compute/README.md`, "Cost").
    2. Create the system user `app` without a home directory or login shell.
-   3. Download `s3://<artifacts bucket>/<artifact key>` with `aws s3 cp` and the instance role, through the S3 gateway endpoint. The role may read `app/<env>/*` only (`modules/app-iam`, inline policy `read-app-releases`).
+   3. Download `s3://<artifacts bucket>/<artifact key>` with `aws s3 cp` and the instance role, through the S3 gateway endpoint, with up to 5 attempts 10 seconds apart before the boot fails. The role may read `app/<env>/*` only (`modules/app-iam`, inline policy `read-app-releases`).
    4. Unpack into `/opt/app/<version>` and point `/opt/app/current` at it.
    5. Write `app.service`: `User=app`, `ExecStart=/usr/bin/node-24 /opt/app/current/server.js`, `PORT` and `APP_VERSION`, `Restart=always`, `TimeoutStopSec=30`, sandbox options.
    6. `systemctl enable --now app`.
