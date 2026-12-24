@@ -58,7 +58,7 @@ Sau vòng 2: `bootstrap` 89 passed (82, cộng 6 run QA, cộng 1 run mới); `n
 
 ## Bạn cần làm
 
-Điều kiện trước: đăng nhập AWS (`aws login --profile devop2`); làm trên branch `task-14-cd`; bootstrap đã deploy tới Task 13 và state đã ở S3 (có `bootstrap/backend.hcl`); repository variable `TF_STATE_BUCKET` và `AWS_PLAN_ROLE_ARN` đã có (Task 13).
+Điều kiện trước: đăng nhập AWS (`aws login --profile devop2`); làm trên branch `task-14-cd`; bootstrap đã deploy tới Task 13 và state đã ở S3 (có `bootstrap/backend.hcl`); repository secret `AWS_PLAN_ROLE_ARN` và repository variable `TF_STATE_BUCKET` đã có (Task 13).
 
 ### Bước 1. Plan và apply
 
@@ -150,17 +150,22 @@ $rng.Dispose()
 
 Vì sao không dùng `Get-Random`: tài liệu của `Get-Random` (PowerShell 5.1) ghi rõ cmdlet này không bảo đảm ngẫu nhiên an toàn về mật mã, và seed của nó có thể bị code khác trong cùng phiên đặt trước. `RandomNumberGenerator` của .NET là bộ sinh số ngẫu nhiên dùng cho mật mã; `Create()` và `GetBytes(byte[])` có trong .NET Framework 4.8, nên chạy được trên PowerShell 5.1. 32 byte là 256 bit, bằng độ dài khóa AES-256.
 
-### Bước 4. Lưu repository variable
+### Bước 4. Lưu repository secret của 2 role và variable `DEV_AUTO_APPLY`
 
-Tab **Variables**, **New repository variable**:
+Mở tab **Secrets**, **New repository secret**, mỗi role một secret:
 
 | Tên | Giá trị |
 |---|---|
 | `AWS_APPLY_DEV_ROLE_ARN` | `terraform output -raw ci_apply_dev_role_arn` trong `bootstrap/` |
 | `AWS_APPLY_PROD_ROLE_ARN` | `terraform output -raw ci_apply_prod_role_arn` trong `bootstrap/` |
+
+Rồi mở tab **Variables**, **New repository variable**:
+
+| Tên | Giá trị |
+|---|---|
 | `DEV_AUTO_APPLY` | `true` khi bạn bắt đầu buổi làm; `false` lúc khác |
 
-Chép ARN thẳng từ terminal vào ô, không lưu vào file. Chụp trang Variables cho evidence, che giá trị ARN.
+Chép ARN thẳng từ terminal vào ô, không lưu vào file. ARN là secret, không phải variable, vì cùng lý do ở Task 13: runner in input của bước ở đầu log công khai, và chỉ secret được che (`docs/learning/task-13.md`, mục "Vì sao ARN của role là secret"). `if` của job không đọc được secret, nên job chỉ chờ variable `TF_STATE_BUCKET` (và `DEV_AUTO_APPLY` cho `deploy-dev`); thiếu secret thì job lỗi ở bước **Configure AWS credentials** thay vì bị bỏ qua. Chụp tab Secrets (chỉ hiện tên) và tab Variables cho evidence.
 
 ### Bước 5. Merge một PR thử để xem `deploy-dev`
 
@@ -218,7 +223,7 @@ Nếu job lỗi, xem runbook mục "CD deployments (Task 14)", phần "If a job 
 
 **Explicit Deny.** Trong IAM, một `Deny` thắng mọi `Allow`. Role triển khai có `Deny` gỡ boundary khỏi role (`iam:DeleteRolePermissionsBoundary`) và `Deny` sửa chính boundary. Dù sau này ai đó gắn thêm policy rộng cho role, hai việc này vẫn bị chặn. Cũng vậy, `PowerUserAccess` cho mọi quyền S3, nên chỉ `Allow` thì không giữ được role dev xa state của prod; `Deny` trên `prod/*` mới giữ được.
 
-**`concurrency`.** Mỗi environment một nhóm (`cd-dev`, `cd-prod`). Trong một nhóm chỉ một job chạy tại một thời điểm; `cancel-in-progress: false` nghĩa là job đang chạy không bị hủy giữa chừng. Nếu có job mới khi một job khác đang chờ trong nhóm, job đang chờ bị thay bằng job mới (tài liệu GitHub "Control the concurrency of workflows and jobs"). `plan-prod` và `deploy-prod` cùng nhóm `cd-prod`, nên plan không tranh khóa state với một deployment đang chạy.
+**`concurrency`.** Mỗi environment một nhóm (`cd-dev`, `cd-prod`). Trong một nhóm chỉ một job chạy tại một thời điểm; `cancel-in-progress: false` nghĩa là run mới không hủy job đang chạy. Nếu có job mới khi một job khác đang chờ trong nhóm, job đang chờ bị thay bằng job mới (tài liệu GitHub "Control the concurrency of workflows and jobs"). `plan-prod` và `deploy-prod` cùng nhóm `cd-prod`, nên plan không tranh khóa state với một deployment đang chạy. Nhưng nút **Cancel workflow** và `timeout-minutes` (60 phút) vẫn hủy được một deployment đang chạy. Khi đó runner gửi `SIGINT` cho `bash`, `SIGTERM` sau 7,5 giây, rồi giết cả cây tiến trình 2,5 giây sau (tài liệu GitHub "Workflow cancellation reference", tra ngày 2026-12-24): Terraform không kịp làm xong các lời gọi AWS đang dở và ghi state cuối. Khóa state nằm lại, và tài nguyên tạo sau lần ghi state cuối có thể không có trong state. Vì vậy đừng bao giờ hủy `deploy-dev` hay `deploy-prod` đang chạy; nếu đã lỡ, làm theo runbook, mục "A deployment job was cancelled or timed out (Task 16)".
 
 **Công tắc chi phí.** `DEV_AUTO_APPLY` là repository variable. Chỉ khi nó là `true`, merge mới dựng dev (NAT gateway và load balancer tính tiền theo giờ, khoảng 0,128 USD/giờ). Cuối buổi đặt lại `false` trước khi gỡ dev.
 
@@ -289,7 +294,7 @@ esac
 
 Kiểm state rỗng: `terraform state list` in ra không gì khi state không có resource, và báo lỗi `No state file was found!` khi chưa có object state (mã nguồn Terraform v1.17.3, `internal/command/state_list.go`). Bước này coi cả hai là "chưa deploy"; lỗi khác làm job đỏ.
 
-Mọi giá trị từ `vars`, `secrets`, `github` vào script qua `env:`; không có `${{ }}` trong `run:` (test JS kiểm điều này).
+Mọi giá trị từ `vars`, `secrets`, `github` vào script qua `env:`; không có `${{ }}` trong `run:` (test JS kiểm điều này). ARN của role chỉ vào input `role-to-assume` của action, dạng `${{ secrets.AWS_APPLY_DEV_ROLE_ARN }}`. Ở Task 16, các bước plan và deploy còn tắt workflow command trong lúc `terraform` in ra log, rồi bật lại trước khi bước kết thúc (giải thích ở `docs/learning/task-13.md`, mục "Tắt workflow command khi in plan").
 
 Action mới, pin theo commit (tra GitHub API ngày 2026-12-22, cả hai tag trỏ thẳng tới commit):
 
@@ -347,7 +352,7 @@ Dán vào chat (và vào `docs/evidence/task-14.md`), nhớ che account ID:
 
 - Dòng `Plan: ...` và `Apply complete! ...` của bootstrap (để so với `16 to add, 1 to change` hoặc `43 to add`).
 - Kết quả hai lệnh `aws iam get-role ... Condition` và 8 dòng của `simulate-principal-policy` (`allowed`, `implicitDeny`, `implicitDeny`, `explicitDeny`, `explicitDeny`, `allowed`, `explicitDeny`, `explicitDeny`).
-- Ảnh trang Environments (`dev`, `prod` với rule branch `main`; `prod` có Required reviewers), trang Variables đã che ARN, trang Secrets có `PLAN_ENCRYPTION_KEY`.
+- Ảnh trang Environments (`dev`, `prod` với rule branch `main`; `prod` có Required reviewers), tab Secrets có `AWS_APPLY_DEV_ROLE_ARN`, `AWS_APPLY_PROD_ROLE_ARN`, `PLAN_ENCRYPTION_KEY` (chỉ hiện tên), tab Variables có `DEV_AUTO_APPLY`.
 - Link run của lần merge với `DEV_AUTO_APPLY = true`: dòng `Apply complete!` của `deploy-dev`, summary `skipped: prod state is empty` của `plan-prod`.
 - Link run chạy tay: dòng `Plan:` của `plan-prod`, 8 byte đầu của artifact (`Salted__`), ảnh **Waiting**, dòng `Apply complete!` của `deploy-prod`.
 - Link run của lần merge với `DEV_AUTO_APPLY = false`.

@@ -40,7 +40,7 @@ Kết quả test trên máy: `bootstrap` ra `Success! 89 passed, 0 failed.` (s�
 Điều kiện trước:
 
 - Các branch đã merge vào `main` theo thứ tự task, tới branch này (`docs/team.md` mục 4). Lịch chạy (`schedule`) chỉ chạy trên default branch, và nút **Run workflow** chỉ hiện khi file workflow đã nằm trên default branch (tài liệu GitHub "Events that trigger workflows").
-- Repository variable `TF_STATE_BUCKET` và `AWS_PLAN_ROLE_ARN` đã có (Task 13). Thiếu một biến thì job bị bỏ qua (Skipped).
+- Repository variable `TF_STATE_BUCKET` và repository secret `AWS_PLAN_ROLE_ARN` đã có (Task 13). Chưa có variable thì job bị bỏ qua (Skipped); có variable mà thiếu secret thì job lỗi ở bước **Configure AWS credentials**.
 - Đăng nhập AWS trên máy: `aws login --profile devop2`, rồi `aws sts get-caller-identity` (Arn kết thúc bằng `user/devop2-admin`).
 
 Ghi giờ của từng bước vào bảng trong `docs/evidence/task-15.md`, dùng một múi giờ và ghi rõ múi giờ đó.
@@ -120,9 +120,9 @@ Mong đợi: `Destroy complete! Resources: 43 destroyed.`. Lần chạy theo l�
 
 **Vì sao bỏ qua state rỗng.** Cuối mỗi buổi bạn gỡ dev và prod để tiết kiệm tiền. Khi đó state rỗng, và plan nào cũng là "tạo toàn bộ môi trường": mỗi ngày sẽ có một issue báo nhầm. Job chạy `terraform state list` trước; không có resource nào (hoặc chưa có object state) thì ghi `skipped` và kết thúc xanh.
 
-**Vì sao job xanh khi có drift.** Issue mới là cảnh báo. Nếu drift làm job đỏ, mỗi lần đổi một tag sẽ gửi email "workflow failed", và một lỗi thật của chính bước kiểm (ví dụ hết quyền, state bị khóa quá 5 phút) trông y hệt một drift. Ở đây chỉ lỗi của chính bước kiểm, ví dụ plan trả mã 1, mới làm job đỏ, nên job đỏ luôn nghĩa là bước kiểm hỏng.
+**Vì sao job xanh khi có drift.** Issue mới là cảnh báo. Nếu drift làm job đỏ, mỗi lần đổi một tag sẽ gửi email "workflow failed", và một lỗi thật của chính bước kiểm (ví dụ hết quyền, `AccessDenied`) trông y hệt một drift. Ở đây chỉ lỗi của chính bước kiểm, ví dụ plan trả mã 1, mới làm job đỏ, nên job đỏ luôn nghĩa là bước kiểm hỏng.
 
-**`issues: write`.** Quyền mặc định của token trong workflow này chỉ là `contents: read`. Job thêm `id-token: write` (lấy OIDC token để vào AWS) và `issues: write` (tạo issue và comment). Token này chỉ sống trong thời gian chạy job. Không cần secret nào.
+**`issues: write`.** Quyền mặc định của token trong workflow này chỉ là `contents: read`. Job thêm `id-token: write` (lấy OIDC token để vào AWS) và `issues: write` (tạo issue và comment). Token này chỉ sống trong thời gian chạy job. Secret duy nhất là ARN của role plan (`AWS_PLAN_ROLE_ARN`), vì ARN có account ID mà runner in input của bước ra log công khai (`docs/learning/task-13.md`).
 
 **Lịch chạy của GitHub.** `cron: "17 1 * * *"` là 01:17 UTC mỗi ngày; GitHub chạy lịch theo UTC nếu không khai báo múi giờ. Phút 17 là có chủ đích: tài liệu GitHub ghi đầu mỗi giờ là lúc tải cao, khi đó run theo lịch có thể chạy trễ, và nếu tải đủ cao thì một số job đang xếp hàng bị bỏ (dropped); GitHub khuyên chọn một phút khác trong giờ (tài liệu "Events that trigger workflows", mục `schedule`, tra ngày 2026-12-22). Run bị bỏ không báo lỗi gì: nó chỉ không có trong danh sách run, và ngày đó không được kiểm. Thấy một ngày không có run theo lịch thì chạy tay. Lịch chạy trên commit mới nhất của default branch, nên `github.ref` là `refs/heads/main`, và OIDC token có `sub` là `<prefix>:ref:refs/heads/main`, đúng một trong hai `sub` mà role plan tin (ADR 0005). Với repo public, lịch bị tắt sau 60 ngày repo không có hoạt động; bật lại trên trang workflow.
 
@@ -140,22 +140,24 @@ Mong đợi: `Destroy complete! Resources: 43 destroyed.`. Lần chạy theo l�
 
 ## Giải thích code
 
-Điều kiện của job: chỉ chạy trên `main`, và chỉ khi 2 biến đã có. Chưa có biến thì job bị bỏ qua thay vì đỏ.
+Điều kiện của job: chỉ chạy trên `main`, và chỉ khi variable `TF_STATE_BUCKET` đã có. Chưa có thì job bị bỏ qua thay vì đỏ. ARN của role là secret, mà `if` của job không đọc được secret, nên variable là công tắc.
 
 ```yaml
 if: >-
   github.ref == 'refs/heads/main' &&
-  vars.TF_STATE_BUCKET != '' &&
-  vars.AWS_PLAN_ROLE_ARN != ''
+  vars.TF_STATE_BUCKET != ''
 ```
 
 Bước plan giữ mã thoát:
 
 ```bash
+stop_token="$(openssl rand -hex 16)"
+echo "::stop-commands::${stop_token}"
 set +e
-terraform plan -detailed-exitcode -no-color -input=false -lock-timeout=5m | tee plan.txt
+terraform plan -detailed-exitcode -no-color -input=false -lock=false | tee plan.txt
 exit_code="${PIPESTATUS[0]}"
 set -e
+echo "::${stop_token}::"
 
 case "${exit_code}" in
   0) ... "No drift" ... ;;
@@ -166,7 +168,8 @@ esac
 
 - `| tee plan.txt` vừa in plan ra log (account ID đã được `::add-mask::` che), vừa ghi ra file cho bước sau.
 - `PIPESTATUS[0]` là mã thoát của lệnh đầu tiên trong ống, tức `terraform`, không phải `tee`. Dòng này phải nằm ngay sau lệnh plan, vì lệnh nào chạy sau cũng ghi đè `PIPESTATUS`.
-- `-lock-timeout=5m`: nếu một deployment đang giữ khóa state, plan chờ tối đa 5 phút rồi mới báo lỗi. Chiều ngược lại: plan drift giữ khóa suốt lúc plan, còn `deploy-dev` của `cd.yml` chỉ chờ 60 giây, nên một `deploy-dev` bắt đầu giữa lúc drift chạy cho dev có thể lỗi `Error acquiring the state lock`. Khi đó mở run CD bị lỗi và chọn **Re-run failed jobs**, không bấm **Run workflow** mới, vì run tay sẽ plan cả prod khi state prod rỗng (runbook, mục "CD deployments (Task 14)", phần "If a job fails").
+- `-lock=false`: plan drift không lưu file plan và không ghi gì, nên không cần khóa state. Nhờ vậy run drift bị hủy hay quá giờ không để lại khóa chặn lần deploy sau, và một deployment đang chạy cũng không làm drift lỗi vì khóa. Cái giá: plan chạy đúng lúc `deploy-dev` hay `deploy-prod` đang chạy có thể hiện những thay đổi mà deployment đó đang làm, và mở issue cho chúng. Khi đó so giờ của run drift với các run CD, chạy lại drift sau khi deployment xong; báo `No drift` thì đóng issue kèm link cả hai run (runbook, mục "Handling drift (Task 15)", bước 3).
+- `::stop-commands::` và token ngẫu nhiên tắt workflow command trong lúc plan in giá trị đọc từ AWS; dòng `echo "::${stop_token}::"` bật lại trước `case`, để `::error::` vẫn hoạt động (giải thích ở `docs/learning/task-13.md`, mục "Tắt workflow command khi in plan").
 - `drift=true` là output của bước; bước issue chỉ chạy khi `steps.plan.outputs.drift == 'true'`.
 
 Bước issue:
@@ -242,4 +245,4 @@ Mọi action pin theo commit giống `ci.yml` và `cd.yml`; task này không th�
 - Dòng tag `Owner` trong plan nằm dưới `tags_all`, `tags` hay cả hai.
 - Lần chạy thứ hai có thêm comment vào đúng issue không, hay tạo issue mới.
 - Sự kiện `CreateTags` xuất hiện trong Event history sau bao lâu, và cột `Username`.
-- Có lỗi nào trong log của job không (ví dụ `AccessDenied`, `Error acquiring the state lock`, lỗi của `gh`).
+- Có lỗi nào trong log của job không (ví dụ `AccessDenied`, lỗi ở bước **Configure AWS credentials**, lỗi của `gh`).

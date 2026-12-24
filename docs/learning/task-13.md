@@ -37,6 +37,8 @@ Sửa từ QA Task 12 (commit ghi `task 12`):
 
 Kết quả test trên máy: `bootstrap` ra `Success! 50 passed, 0 failed.` (38 trước task này + 12); `modules/monitoring` ra `Success! 39 passed, 0 failed.` (30 + 9).
 
+Cập nhật ở Task 16 (rà soát cuối các workflow): ARN của role chuyển từ repository variable sang repository **secret** `AWS_PLAN_ROLE_ARN`, chỉ còn variable `TF_STATE_BUCKET` làm công tắc của job; plan của PR chạy với `-lock=false`; bước plan tắt workflow command trong lúc `terraform` in ra log. Lý do ở mục "Khái niệm chính" bên dưới; test ở `app/test/workflow-hardening.test.js`.
+
 ## Bạn cần làm
 
 Điều kiện trước: đăng nhập AWS (`aws login --profile devop2`); làm trên branch `task-13-ci-oidc`, để số trong note này khớp với code; bootstrap đã deploy tới Task 12 và đã chuyển state lên S3 (có `bootstrap/backend.hcl`); ruleset của `main` đã bắt buộc check `checks` (Task 2).
@@ -94,26 +96,33 @@ aws iam simulate-principal-policy --policy-source-arn $role --action-names s3:Pu
 
 Mong đợi: dòng của `dev/terraform.tfstate` là `implicitDeny`, dòng của `.tflock` là `allowed`. `$role` chứa account ID: đừng dán nó.
 
-### Bước 2. Lưu repository variable trên GitHub
+### Bước 2. Lưu repository secret và repository variable trên GitHub
 
-GitHub, repo, **Settings**, **Secrets and variables**, **Actions**, tab **Variables**, **New repository variable**:
+GitHub, repo, **Settings**, **Secrets and variables**, **Actions**. Tạo secret trước, variable sau: variable là công tắc bật job `plan`, nên nếu có variable mà chưa có secret thì job chạy và lỗi ở bước **Configure AWS credentials**.
 
-| Tên | Giá trị |
-|---|---|
-| `TF_STATE_BUCKET` | Kết quả của `terraform output -raw state_bucket_name` trong `bootstrap/` |
-| `AWS_PLAN_ROLE_ARN` | Kết quả của `terraform output -raw ci_plan_role_arn` trong `bootstrap/` |
+1. Mở tab **Secrets**, **New repository secret**:
 
-Chép thẳng từ terminal vào ô của GitHub, không lưu vào file nào. Đây là **variable**, không phải **secret**: không giá trị nào là mật khẩu, và job `plan` đọc chúng qua context `vars`. Chụp ảnh trang Variables cho evidence, che hoặc cắt giá trị của `AWS_PLAN_ROLE_ARN`.
+   | Tên | Giá trị |
+   |---|---|
+   | `AWS_PLAN_ROLE_ARN` | Kết quả của `terraform output -raw ci_plan_role_arn` trong `bootstrap/` |
+
+2. Mở tab **Variables**, **New repository variable**:
+
+   | Tên | Giá trị |
+   |---|---|
+   | `TF_STATE_BUCKET` | Kết quả của `terraform output -raw state_bucket_name` trong `bootstrap/` |
+
+Chép thẳng từ terminal vào ô của GitHub, không lưu vào file nào. ARN của role không phải mật khẩu, nhưng nó chứa account ID, và trước khi một action chạy, runner in các input của bước (`with:`) ở đầu log. Log của repo public thì ai cũng đọc được, và action `configure-aws-credentials` chỉ đăng ký che account ID sau khi đã lấy credential, tức là sau dòng đó. GitHub che giá trị của secret trong log, còn variable thì in nguyên văn (tài liệu GitHub "Variables": "variables render unmasked in your build outputs", tra ngày 2026-12-24). Vì vậy ARN là **secret**. Tên bucket không chứa account ID nên vẫn là **variable**. Chụp ảnh tab Variables và tab Secrets cho evidence; tab Secrets chỉ hiện tên, không bao giờ hiện giá trị.
 
 ### Bước 3. Mở PR và xem job summary
 
 Push branch theo thứ tự task (`docs/team.md` mục 4), rồi mở PR của Task 13 vào `main`, có `Closes #<số issue của Task 13>`.
 
-- Nếu bạn mở PR trước khi tạo 2 variable: `checks` xanh, `plan` hiện là **Skipped**. Ghi lại cho evidence, tạo variable, rồi chạy lại workflow (**Re-run all jobs**) hoặc push một commit.
-- Sau khi có variable: có 2 job `plan (dev)` và `plan (prod)`, cả hai xanh.
+- Nếu bạn mở PR trước khi tạo secret và variable: `checks` xanh, `plan` hiện là **Skipped**. Ghi lại cho evidence, tạo secret rồi variable, rồi chạy lại workflow (**Re-run all jobs**) hoặc push một commit.
+- Sau khi có secret và variable: có 2 job `plan (dev)` và `plan (prod)`, cả hai xanh.
 - Mở từng job, phần **Summary**: tiêu đề `Terraform plan: dev` (hoặc `prod`), dòng `Plan:`, và khối **Full plan of envs/dev** bấm để mở. Khi state của dev và prod rỗng (đã gỡ cuối buổi), dòng `Plan:` là `Plan: 43 to add, 0 to change, 0 to destroy.` cho dev và `Plan: 45 to add, 0 to change, 0 to destroy.` cho prod (đo bằng mock ở Task 12; Task 13 không đổi gì trong `envs/`).
 - Tìm account ID của bạn (Ctrl+F) trong summary và trong log của job: không thấy. Trong evidence chỉ ghi "not found", không ghi số.
-- Log của bước **Configure AWS credentials** có dòng assume role, account ID hiện là `***`.
+- Đầu log của bước **Configure AWS credentials** in các input của action: dòng `role-to-assume` hiện `***`, vì ARN là secret.
 
 Nếu job lỗi, xem runbook mục "CI plans for pull requests (Task 13)".
 
@@ -144,7 +153,7 @@ git switch task-13-ci-oidc
 git branch -D demo-fmt-error
 ```
 
-Trong ruleset của `main`, required check chỉ có `checks`. Đừng thêm `plan`: `plan` bị bỏ qua khi chưa có variable, với PR từ fork và PR của Dependabot, và một required check bị bỏ qua sẽ chặn merge mọi PR như vậy.
+Trong ruleset của `main`, required check chỉ có `checks`. Đừng thêm `plan`. Tài liệu GitHub ghi: job bị `if` bỏ qua báo trạng thái "Success" và không chặn merge, kể cả khi nó là required check ([Using conditions to control job execution](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), tra ngày 2026-12-24). Vậy khi `plan` bị bỏ qua (chưa có variable, PR từ fork, PR của Dependabot, `checks` đỏ), một required `plan` không bảo vệ được gì; còn khi nó chạy, mọi lần merge, kể cả PR chỉ sửa tài liệu, sẽ phụ thuộc vào việc AWS và role plan có hoạt động hay không.
 
 ### Bước 5. Kiểm token bị từ chối
 
@@ -199,7 +208,13 @@ ADR 0005 ghi CloudTrail lưu mỗi lần gọi `AssumeRoleWithWebIdentity`, như
 
 **Vì sao che account ID.** Account ID không phải mật khẩu, nhưng repo này public: log và summary của Actions ai cũng xem được. Biết account ID, người khác dễ đoán ARN, dò tên role, hay gửi email lừa đảo nhắm vào tài khoản. Job che theo hai lớp: `::add-mask::` (và `mask-aws-account-id: true` của action) làm GitHub thay số đó bằng `***` trong log; bước summary tự thay mọi dãy 12 chữ số, để không phụ thuộc vào việc GitHub có che summary hay không.
 
-**Vì sao `plan` không là required check.** Required check bị bỏ qua (Skipped) thì GitHub coi là chưa đạt và chặn merge. `plan` bị bỏ qua khi chưa có variable, với PR từ fork và PR của Dependabot. Chỉ `checks` là bắt buộc; `plan` là thông tin cho người duyệt.
+**Vì sao `plan` không là required check.** Theo tài liệu GitHub, job bị `if` bỏ qua (Skipped) báo trạng thái "Success" và không chặn merge, kể cả khi là required check ([Using conditions to control job execution](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), tra ngày 2026-12-24). `plan` bị bỏ qua khi chưa có variable, với PR từ fork, PR của Dependabot và khi `checks` đỏ; lúc đó bắt buộc nó cũng không bảo vệ gì. Khi `plan` chạy, bắt buộc nó lại làm mọi lần merge phụ thuộc vào AWS (một khóa state kẹt, AWS lỗi, `AccessDenied` sẽ chặn cả PR chỉ sửa tài liệu). Chỉ `checks` là bắt buộc; `plan` là thông tin cho người duyệt.
+
+**Vì sao ARN của role là secret, không phải variable.** ARN không phải mật khẩu, nhưng có account ID. Trước khi một action chạy, runner in các input đã tính của bước (`with:`) ở đầu log. Variable được in nguyên văn, secret được che thành `***` (tài liệu GitHub "Variables"). Action `configure-aws-credentials` chỉ che account ID sau khi đã lấy credential, tức là sau dòng đó. Vì vậy cả 3 ARN (role plan và 2 role deploy của Task 14) là secret. Cái giá: `if` của job không đọc được secret (tài liệu GitHub "Contexts reference", mục "Context availability": `jobs.<job_id>.if` chỉ có `github`, `needs`, `vars`, `inputs`), nên công tắc của job là variable `TF_STATE_BUCKET`. Có variable mà thiếu secret thì job không bị bỏ qua, mà lỗi ở bước **Configure AWS credentials**.
+
+**`-lock=false` cho plan của PR.** Workflow có `cancel-in-progress: true`: push mới vào PR hủy plan đang chạy. Khi hủy, runner gửi `SIGINT` cho tiến trình đầu của bước là `bash`, không phải `terraform`; sau 7,5 giây gửi `SIGTERM`, rồi 2,5 giây sau giết cả cây tiến trình (tài liệu GitHub "Workflow cancellation reference", tra ngày 2026-12-24). Terraform không kịp trả khóa, và object `.tflock` nằm lại trong bucket, chặn mọi lần plan và deploy sau. Plan của PR không lưu file plan và không ghi gì, nên không cần khóa: chạy với `-lock=false` thì hủy lúc nào cũng không để lại gì. Cái giá: nếu plan chạy đúng lúc một deployment của cùng môi trường đang ghi state, plan có thể hiện những thay đổi mà deployment đó đang làm; chạy lại job sau khi deployment xong. `plan-prod` của Task 14 vẫn giữ khóa, vì file plan của nó được deploy.
+
+**Tắt workflow command khi in plan.** Plan in giá trị đọc từ AWS. Runner coi một dòng bắt đầu bằng `::` (sau khi bỏ khoảng trắng đầu dòng) là workflow command, và một giá trị nhiều dòng trong plan được in thành nhiều dòng. Vì vậy bước plan tắt command bằng `::stop-commands::<token ngẫu nhiên>` trước khi chạy `terraform` và bật lại bằng `::<token>::` sau đó (tài liệu GitHub "Workflow commands", mục "Stopping and starting workflow commands"). Runner giữ trạng thái tắt cho tới khi gặp token, kể cả ở các bước sau, nên script giữ mã thoát của `terraform` (`|| exit_code=$?`), bật lại command, rồi mới `exit "${exit_code}"`.
 
 ## Giải thích code
 
@@ -216,7 +231,7 @@ Condition = {
 
 Trong IAM, một condition key có nhiều giá trị nghĩa là "khớp một trong các giá trị" (OR); hai key khác nhau trong cùng operator phải cùng đúng (AND). Vậy: `aud` đúng **và** `sub` là một trong hai giá trị.
 
-Inline policy `terraform-state-lock`: tài liệu S3 backend của Terraform ghi plan cần `s3:ListBucket` trên bucket, `s3:GetObject` trên state, và `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` trên `<key>.tflock` khi bật `use_lockfile`. Plan lấy khóa (ghi object `.tflock`) rồi trả khóa (xóa object), nhưng không bao giờ ghi state. Vì vậy role không có `s3:PutObject` trên `dev/terraform.tfstate`. `ReadOnlyAccess` đã cho đọc S3; inline policy vẫn ghi quyền đọc để role không mất quyền nếu AWS đổi policy đó.
+Inline policy `terraform-state-lock`: tài liệu S3 backend của Terraform ghi plan cần `s3:ListBucket` trên bucket, `s3:GetObject` trên state, và `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` trên `<key>.tflock` khi bật `use_lockfile`. Plan có khóa thì lấy khóa (ghi object `.tflock`) rồi trả khóa (xóa object), nhưng không bao giờ ghi state. Plan của PR chạy với `-lock=false` nên không đụng tới `.tflock`; `plan-prod` của Task 14 thì có khóa, nên role vẫn giữ quyền này. Role không có `s3:PutObject` trên `dev/terraform.tfstate`. `ReadOnlyAccess` đã cho đọc S3; inline policy vẫn ghi quyền đọc để role không mất quyền nếu AWS đổi policy đó.
 
 `thumbprint_list` không được đặt. Tài liệu provider v6.75.0 ghi đây là tham số **Optional**, và với GitHub AWS kiểm chứng chỉ bằng danh sách CA tin cậy của chính AWS, bỏ qua thumbprint. `terraform validate` pass khi không có nó.
 
@@ -227,12 +242,24 @@ Hai resource `aws_iam_role_policy_attachments_exclusive` và `aws_iam_role_polic
 ```yaml
 if: >-
   vars.TF_STATE_BUCKET != '' &&
-  vars.AWS_PLAN_ROLE_ARN != '' &&
   github.event.pull_request.head.repo.full_name == github.repository &&
   github.actor != 'dependabot[bot]'
 ```
 
-Theo tài liệu GitHub, `if` của job dùng được context `vars` (không dùng được `matrix`), và variable chưa đặt đọc ra chuỗi rỗng. Tên bucket đi vào lệnh `terraform init` qua `env:` (`TF_STATE_BUCKET`), không chèn thẳng `${{ vars.TF_STATE_BUCKET }}` vào script: nếu ai đó đặt giá trị có `"; lệnh khác`, shell chỉ thấy một biến, không chạy lệnh lạ (tài liệu GitHub "Secure use reference").
+Theo tài liệu GitHub, `if` của job dùng được context `vars` (không dùng được `matrix` và `secrets`), và variable chưa đặt đọc ra chuỗi rỗng. Job còn bị bỏ qua khi `checks` đỏ, vì `needs: checks`. ARN chỉ được đọc ở một chỗ, input của action: `role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}`. Tên bucket đi vào lệnh `terraform init` qua `env:` (`TF_STATE_BUCKET`), không chèn thẳng `${{ vars.TF_STATE_BUCKET }}` vào script: nếu ai đó đặt giá trị có `"; lệnh khác`, shell chỉ thấy một biến, không chạy lệnh lạ (tài liệu GitHub "Secure use reference").
+
+Bước plan:
+
+```bash
+stop_token="$(openssl rand -hex 16)"
+echo "::stop-commands::${stop_token}"
+exit_code=0
+terraform plan -input=false -no-color -lock=false | tee plan.txt || exit_code=$?
+echo "::${stop_token}::"
+exit "${exit_code}"
+```
+
+`shell: bash` chạy `bash -eo pipefail`, nên mã thoát của cả ống là của `terraform`. `|| exit_code=$?` giữ mã đó để `-e` không dừng script trước dòng bật lại command; dòng cuối vẫn làm bước đỏ khi plan lỗi.
 
 Action `aws-actions/configure-aws-credentials` pin theo commit `789683517d297d8e6dae7a179e3ab5483a61a739`, là commit của tag `v6.3.3` (bản mới nhất, phát hành 2026-12-15, tra qua GitHub API ngày 2026-12-22; tag trỏ thẳng tới commit, không phải tag annotated).
 
@@ -262,7 +289,7 @@ Action `aws-actions/configure-aws-credentials` pin theo commit `789683517d297d8e
 
 ## Bài tự làm
 
-1. Đọc `docs/runbook.md`, mục "Verify state locking". Nếu job `plan` bị hủy giữa chừng khi đang giữ khóa, bạn thấy gì ở lần plan sau, và kiểm thế nào là không còn ai chạy trước khi gỡ khóa?
+1. Đọc `docs/runbook.md`, mục "A deployment job was cancelled or timed out (Task 16)". Vì sao plan của PR chạy với `-lock=false` mà `deploy-dev` thì không? Nếu một `deploy-dev` bị hủy giữa chừng, bạn thấy gì ở lần plan sau, và kiểm thế nào là không còn ai chạy trước khi gỡ khóa?
 2. Task 14 cần role ghi cho environment `prod`. Viết ra giấy giá trị `sub` mà trust policy của role đó phải có. Vì sao không thêm giá trị đó vào role `devop2-ci-plan`?
 3. Đổi tạm `github_oidc_subject_prefix` trong một run test mới thành `repo:Chibao78-code/devop2-aws-terraform`. Validation báo gì, và vì sao token thật của repo này sẽ không khớp với prefix đó?
 
@@ -272,7 +299,7 @@ Dán vào chat (và vào `docs/evidence/task-13.md`), nhớ che account ID:
 
 - Dòng `Plan: ...` và `Apply complete! ...` của bootstrap (để so với `6 to add` hoặc `27 to add`).
 - Kết quả của `aws iam get-role ... Condition` (không có ARN, không cần che) và của `simulate-principal-policy` (`implicitDeny` cho state, `allowed` cho `.tflock`).
-- Ảnh trang Variables đã che giá trị role ARN.
+- Ảnh tab Variables (có `TF_STATE_BUCKET`) và tab Secrets (chỉ hiện tên `AWS_PLAN_ROLE_ARN`).
 - Link PR của Task 13; dòng `Plan:` trong summary của `plan (dev)` và `plan (prod)`; xác nhận tìm account ID trong summary và log là "not found".
 - Link PR demo lỗi `terraform fmt`, ảnh ô merge bị chặn.
 - Ảnh tab **Trust relationships** của `devop2-ci-plan`, đã che account ID.
