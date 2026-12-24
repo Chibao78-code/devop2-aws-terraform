@@ -38,8 +38,8 @@ $tasks = @(
         Title  = 'Secure state bucket, bootstrap layer, budget'
         Goal   = 'Terraform state lives in a protected, versioned, encrypted S3 bucket with native locking, and a monthly budget emails before costs run away.'
         Criteria = @(
-            'modules/secure-bucket has versioning, SSE-KMS, all four public access block settings, BucketOwnerEnforced, a TLS-only bucket policy, a lifecycle rule and prevent_destroy',
-            'bootstrap/ creates the state bucket and a 20 USD monthly budget that ignores credits, with ACTUAL 80% and FORECASTED 100% email notifications',
+            'modules/secure-bucket has versioning, SSE-KMS, all four public access block settings, BucketOwnerEnforced, a bucket policy that denies requests without TLS and requests through access points, a lifecycle rule and prevent_destroy',
+            'bootstrap/ creates the state bucket and a 20 USD monthly budget that ignores credits, with ACTUAL 80%, ACTUAL 100% and FORECASTED 100% email notifications',
             'Bootstrap state is migrated to bootstrap/terraform.tfstate in the bucket',
             'A second concurrent terraform run fails with "Error acquiring the state lock"',
             'CI job checks runs scripts/check.ps1 on every pull request and is required by the main ruleset',

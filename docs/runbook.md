@@ -122,7 +122,7 @@ The job is skipped, not failed, in these cases (the `if` and `needs` of the job 
 - The run was triggered by Dependabot. The condition reads `github.actor`, the account that triggered the first run of the workflow, and a re-run keeps that actor ([GitHub docs, contexts reference](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts), `github.actor`), so **Re-run jobs** on a Dependabot pull request stays skipped. To get a plan for it, push a commit to its branch, or close and reopen the pull request yourself: you are then the actor.
 - The job `checks` failed: `plan` runs after it (`needs: checks`). Fix `checks` first.
 
-Set the variable and the secret once, after `bootstrap/` is deployed. Create the secret first: the variable turns the job on, and a job that starts while the secret is missing fails at **Configure AWS credentials**. In GitHub: **Settings**, **Secrets and variables**, **Actions**, then:
+Set the variable and the secret once, after `bootstrap/` is deployed. Create the secret first: the variable turns the job on, and a job that starts while the secret is missing fails at **Configure AWS credentials**. The same variable also turns on the jobs of `cd.yml` and `drift.yml`. Create the GitHub environments `dev` and `prod` before it (steps 1 and 2 of "CD deployments (Task 14)", "One-time setup"): a job that names an environment that does not exist creates that environment without protection rules ([GitHub docs, managing environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), read 2026-12-24), so a manual CD run could otherwise reach `deploy-prod` without the required reviewer. The simplest order is all of "One-time setup" of Task 14 first, and `TF_STATE_BUCKET` last. In GitHub: **Settings**, **Secrets and variables**, **Actions**, then:
 
 - tab **Secrets**, **New repository secret**:
 
@@ -181,7 +181,7 @@ After `bootstrap/` is deployed with the Task 14 roles:
    |---|---|
    | `DEV_AUTO_APPLY` | `false` until you start a session |
 
-   `TF_STATE_BUCKET` exists since Task 13.
+   `TF_STATE_BUCKET` comes last, after these secrets and the environments of steps 1 and 2 (see "CI plans for pull requests (Task 13)").
 4. Tab **Secrets**, **New repository secret** `PLAN_ENCRYPTION_KEY`: a random value, generated in PowerShell and copied to the clipboard without being shown or saved:
 
    ```powershell
