@@ -62,6 +62,33 @@ run "secure_defaults" {
     error_message = "The bucket policy must deny every request to the bucket and its objects that does not use HTTPS."
   }
 
+  # Access points are a second path to the bucket, with their own ARNs and
+  # policies. Nothing in this project uses one, so the bucket policy denies
+  # every request that comes through an access point: s3:DataAccessPointArn
+  # is present (Null = false) only for such a request.
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_s3_bucket_policy.this.policy).Statement :
+      statement.Effect == "Deny" &&
+      statement.Principal == "*" &&
+      statement.Action == "s3:*" &&
+      keys(try(statement.Condition, {})) == ["Null"] &&
+      try(statement.Condition.Null, {}) == { "s3:DataAccessPointArn" = "false" } &&
+      toset(statement.Resource) == toset([aws_s3_bucket.this.arn, "${aws_s3_bucket.this.arn}/*"])
+    ])
+    error_message = "The bucket policy must deny every request to the bucket and its objects that comes through an access point (Null s3:DataAccessPointArn = false)."
+  }
+
+  # Only Deny statements: the policy restricts and never grants, so
+  # block_public_policy accepts it and IAM decides who may use the bucket.
+  assert {
+    condition = (
+      length(jsondecode(aws_s3_bucket_policy.this.policy).Statement) == 2 &&
+      alltrue([for statement in jsondecode(aws_s3_bucket_policy.this.policy).Statement : statement.Effect == "Deny"])
+    )
+    error_message = "The bucket policy must have exactly two statements, both Deny: plain HTTP and access points."
+  }
+
   assert {
     condition     = one(aws_s3_bucket_lifecycle_configuration.this.rule).status == "Enabled"
     error_message = "The lifecycle rule must be enabled."

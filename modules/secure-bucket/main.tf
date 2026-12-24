@@ -66,6 +66,32 @@ resource "aws_s3_bucket_policy" "this" {
           }
         }
       },
+      {
+        # An access point is a second way into the bucket, with its own ARN
+        # and policy. Identity policies that deny a path such as
+        # <bucket>/bootstrap/* name the bucket ARN, so a request sent through
+        # an access point might not match them. Nothing in this project uses
+        # access points, so every request that comes through one is denied
+        # here. s3:DataAccessPointArn, "Filters access by an access point
+        # Amazon Resource Name (ARN)", is present only for such a request
+        # (Service Authorization Reference, "Actions, resources, and condition
+        # keys for Amazon S3", condition keys; S3 User Guide, "Configuring
+        # IAM policies for using access points", read 2026-12-24), so Null =
+        # false matches it and no other request.
+        Sid       = "DenyAccessPoints"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.this.arn,
+          "${aws_s3_bucket.this.arn}/*",
+        ]
+        Condition = {
+          Null = {
+            "s3:DataAccessPointArn" = "false"
+          }
+        }
+      },
     ]
   })
 

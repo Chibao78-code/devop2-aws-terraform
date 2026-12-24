@@ -73,7 +73,7 @@ Every module has its own README with inputs, outputs and tests (`tests/*.tftest.
 | [monitoring](modules/monitoring/) | Four CloudWatch alarms per environment that notify the SNS topic on ALARM and on OK |
 | [network](modules/network/) | VPC with one public and one private subnet per AZ, an internet gateway, NAT gateways and an S3 gateway endpoint |
 | [release](modules/release/) | Zips the app and uploads it to the artifacts bucket, under a key that holds a version computed from the file contents |
-| [secure-bucket](modules/secure-bucket/) | S3 bucket hardened for state and artifacts: versioning, SSE-KMS, public access blocked, ACLs disabled, HTTPS only |
+| [secure-bucket](modules/secure-bucket/) | S3 bucket hardened for state and artifacts: versioning, SSE-KMS, public access blocked, ACLs disabled, HTTPS only, no access through access points |
 | [security](modules/security/) | Two security groups: the internet reaches only the load balancer, and only the load balancer reaches the app |
 
 `bootstrap/` holds the account-level resources and is deployed by hand. `envs/dev` and `envs/prod` only call the modules; they differ in `terraform.tfvars` and the state key.

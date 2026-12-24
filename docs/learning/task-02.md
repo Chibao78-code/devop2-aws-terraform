@@ -52,7 +52,7 @@ Sau task này bạn có:
    terraform output -raw state_bucket_name
    ```
 
-5. Trên console S3, mở bucket và kiểm tra tab **Properties** (Bucket Versioning: Enabled; Default encryption: SSE-KMS, Bucket Key: Enabled) và tab **Permissions** (Block all public access: On; Object Ownership: Bucket owner enforced; bucket policy có `DenyInsecureTransport`).
+5. Trên console S3, mở bucket và kiểm tra tab **Properties** (Bucket Versioning: Enabled; Default encryption: SSE-KMS, Bucket Key: Enabled) và tab **Permissions** (Block all public access: On; Object Ownership: Bucket owner enforced; bucket policy có `DenyInsecureTransport` và `DenyAccessPoints`).
 6. Vào **Billing and Cost Management, Budgets**: thấy `devop2-bootstrap-monthly-budget`, $20, 3 cảnh báo (ACTUAL 80%, ACTUAL 100%, FORECASTED 100%; cảnh báo ACTUAL 100% có từ rà soát ngày 2026-12-24). Tên theo quy ước `devop2-<env>-<thành phần>` với môi trường `bootstrap` (QA R2-02). Tên mới còn tránh lỗi trùng tên nếu máy cũ từng tạo budget `devop2-monthly-cost`: budget đó vẫn còn trên AWS dù state đã mất. Nếu còn thấy budget cũ đó, nó không có trong state, và bạn sẽ nhận email cảnh báo hai lần; báo TL trước khi xóa nó trên console.
 
 Nếu `terraform init` báo `wsarecv: An established connection was aborted`, chạy `$env:GODEBUG = "http2client=0"` rồi init lại (xem runbook).
@@ -100,6 +100,8 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 **`prevent_destroy`.** Terraform từ chối mọi plan có xóa bucket này. Muốn xóa thật phải sửa code qua PR, nên không xóa nhầm được bằng một lệnh `destroy`.
 
 **Chặn HTTP bằng bucket policy.** Điều kiện `aws:SecureTransport = "false"` đúng khi request đi qua HTTP thường. Statement `Deny` với điều kiện này làm mọi request không mã hóa đường truyền bị từ chối, kể cả từ admin.
+
+**Chặn access point (thêm sau rà soát ngày 2026-12-24).** S3 access point là một "cửa" khác vào cùng bucket, có ARN và policy riêng. Các role CI bị `Deny` trên `<state bucket>/bootstrap/*` bằng ARN của bucket; một request đi qua access point dùng ARN của access point, nên có thể không khớp `Deny` đó. Dự án không dùng access point, nên bucket policy có thêm statement `DenyAccessPoints`: `Deny` mọi `s3:*` khi điều kiện `Null` của `s3:DataAccessPointArn` là `false`, tức là khi request có khóa này, chỉ xảy ra khi request đi qua access point ([Service Authorization Reference cho S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html), mục condition keys, tra ngày 2026-12-24). Toán tử `Null` kiểm một khóa có mặt hay không: `"false"` nghĩa là "khóa có mặt".
 
 **SSE-KMS với key `aws/s3` và Bucket Key.** Object được mã hóa bằng KMS key do AWS quản lý, không tốn phí key. Bucket Key giảm số lần gọi KMS (mỗi lần gọi đều tính tiền) bằng cách dùng một key trung gian ở mức bucket. Cập nhật sau rà soát ngày 2026-12-24: khối `backend "s3"` không đặt `encrypt = true`, vì khi không có `kms_key_id`, Terraform gửi header `AES256` với file state và file lock, và header đó ghi đè cách mã hóa mặc định của bucket bằng SSE-S3. Không có header, S3 dùng SSE-KMS mặc định của bucket cho cả state (ADR 0002, mục "Update 2026-12-24").
 
