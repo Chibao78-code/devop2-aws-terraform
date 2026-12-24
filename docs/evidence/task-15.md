@@ -13,8 +13,9 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 
 ## Workflow on main
 
-The schedule works only after the branch is merged into `main`.
+The schedule works only after the branch is merged into `main`. The job is skipped until the repository variable `TF_STATE_BUCKET` exists, and it needs the repository secret `AWS_PLAN_ROLE_ARN` for the plan role, created before the variable (`docs/evidence/task-13.md`, "Repository secret and variable"). A job condition cannot read secrets, so with the variable set and the secret missing the job runs and fails at **Configure AWS credentials**.
 
+- [ ] Before the first run: the variable `TF_STATE_BUCKET` and the secret `AWS_PLAN_ROLE_ARN` exist (**Settings**, **Secrets and variables**, **Actions**)
 - [ ] **Actions**, **Drift detection** (the `name` in `.github/workflows/drift.yml`) is listed, with the daily schedule at 01:17 UTC (`cron: "17 1 * * *"`) and **Run workflow**
 - [ ] A first manual run on `main` with dev and prod torn down: both jobs end with success, and the job summaries read `skipped: dev has no state (state is empty), so there is nothing to compare. No plan, no issue.` and the same line with `prod`
 
@@ -46,6 +47,7 @@ URL of the run:
 
 3. **Actions**, drift workflow, **Run workflow** on `main`.
 
+- [ ] No CD deployment of dev ran during the drift run (compare the times of the runs on **Actions**). The drift plan takes no state lock (`-lock=false`), so a plan that runs during a deployment can show the changes that the deployment is making; if a `deploy-dev` ran, run the drift workflow again after it has ended and use that run (`docs/runbook.md`, "Handling drift (Task 15)", step 3)
 - [ ] The dev job ends with success and its summary shows the `Plan:` line and `Drift found. New issue: <URL>`; the prod job summary reads `skipped: prod has no state (state is empty), so there is nothing to compare. No plan, no issue.`
 - [ ] Issue `Drift detected: dev` exists, and its plan shows the tag change on the VPC
 - [ ] The issue text contains no 12-digit account ID (write here only "not found")

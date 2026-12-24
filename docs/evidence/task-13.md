@@ -40,7 +40,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
   - `repo:Chibao78-code@193848033/devop2-aws-terraform@1500449476:ref:refs/heads/main`
 - [ ] No `StringLike` and no `*` in the trust policy
 
-The policies of the role on the final code: `bootstrap/main.tf:267-270` attaches `ReadOnlyAccess`; `:281-282` is the inline policy `terraform-state-lock` (list the state bucket, read the dev and prod state, write and delete their lock objects); `:311-312` is the inline policy `deny-bootstrap-state` (Deny on the objects under `bootstrap/` of the state bucket, whose state holds the email addresses); `:325-336` keep only these policies on the role (`aws_iam_role_policy_attachments_exclusive.ci_plan` and `aws_iam_role_policies_exclusive.ci_plan`).
+The policies of the role on the final code: `bootstrap/main.tf:281-284` attaches `ReadOnlyAccess`; `:296-297` is the inline policy `terraform-state-lock` (list the state bucket, read the dev and prod state, write and delete their lock objects; `plan-prod` of Task 14 takes the lock of prod with this role, while the plans of pull requests and of the drift check take none); `:326-327` is the inline policy `deny-bootstrap-state` (Deny on the objects under `bootstrap/` of the state bucket, whose state holds the email addresses); `:340-351` keep only these policies on the role (`aws_iam_role_policy_attachments_exclusive.ci_plan` and `aws_iam_role_policies_exclusive.ci_plan`).
 
 CLI alternative. The query prints the conditions only, without the provider ARN:
 
@@ -49,31 +49,34 @@ CLI alternative. The query prints the conditions only, without the provider ARN:
 (paste the output)
 ```
 
-## Repository variables
+## Repository secret and variable
 
-In GitHub: **Settings**, **Secrets and variables**, **Actions**, **Variables**.
+In GitHub: **Settings**, **Secrets and variables**, **Actions** (`docs/runbook.md`, "CI plans for pull requests (Task 13)"). Create the secret first, then the variable: the variable `TF_STATE_BUCKET` switches the job `plan` on, and a job that starts while the secret is missing fails at **Configure AWS credentials**. The role ARN holds the account ID, and the runner prints the inputs of every step at the top of its public log, where GitHub masks a secret but prints a variable as it is; so the ARN is a secret. The bucket name holds no account ID, so it stays a variable.
 
-| Variable | Value |
-|---|---|
-| `TF_STATE_BUCKET` | the state bucket name (no account ID) |
-| `AWS_PLAN_ROLE_ARN` | from `terraform output -raw ci_plan_role_arn` (do not paste it here) |
+| Order | Tab | Name | Value |
+|---|---|---|---|
+| 1 | **Secrets**, **New repository secret** | `AWS_PLAN_ROLE_ARN` | `terraform output -raw ci_plan_role_arn` in `bootstrap/`, copied straight from the terminal into the form (do not paste it here or into a file) |
+| 2 | **Variables**, **New repository variable** | `TF_STATE_BUCKET` | `terraform output -raw state_bucket_name` in `bootstrap/` (no account ID) |
 
-- [ ] Screenshot of the variables page with the value of `AWS_PLAN_ROLE_ARN` hidden or cut out
+- [ ] The secret `AWS_PLAN_ROLE_ARN` was created before the variable `TF_STATE_BUCKET`
+- [ ] Screenshot of the **Secrets** tab: `AWS_PLAN_ROLE_ARN` is listed (GitHub shows the name only, never the value)
+- [ ] Screenshot of the **Variables** tab: `TF_STATE_BUCKET` is listed, and there is no `AWS_*_ROLE_ARN` variable
 
-## Pull request before the variables
+## Pull request before the variable
 
-If the pull request was opened before the variables existed:
+If the pull request was opened before the variable `TF_STATE_BUCKET` existed:
 
 - [ ] `checks` is green and `plan` is skipped
 
 ## Pull request plans
 
-After the variables are set, run the workflow again (push a commit or re-run the jobs).
+After the secret and the variable are set, run the workflow again (push a commit or re-run the jobs).
 
 - [ ] Two `plan` runs: `dev` and `prod`, both green
 - [ ] Each job summary shows the plan in a collapsible block, ending with a "Plan:" line or "No changes."
 - [ ] A search of each job summary and log for the 12-digit account ID finds nothing (write here only "not found")
-- [ ] The log of the credentials step shows the role session, with the account ID masked
+- [ ] The inputs at the top of the log of the step **Configure AWS credentials** show `role-to-assume: ***`, not the ARN
+- [ ] The same log shows the role session, with the account ID masked
 
 ```text
 (paste the "Plan:" line of each summary)

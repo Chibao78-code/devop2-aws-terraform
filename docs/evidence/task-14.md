@@ -72,10 +72,12 @@ The simulator evaluates the identity policies of the role only; the object does 
 
 ## GitHub settings
 
+`docs/runbook.md`, "CD deployments (Task 14)", "One-time setup". The role ARNs hold the account ID, so they are repository secrets: the runner prints the inputs of every step at the top of its public log and masks a secret there, not a variable. The variable `TF_STATE_BUCKET` switches the jobs on, because a job condition cannot read secrets; the secrets must exist before it.
+
 - [ ] **Settings**, **Environments**, `dev`: exists, no required reviewer, deployment branches limited to `main`
 - [ ] **Settings**, **Environments**, `prod`: Required reviewers with the owner, "Prevent self-review" off, deployment branches limited to `main`
-- [ ] **Secrets and variables**, **Actions**, **Variables**: `TF_STATE_BUCKET`, `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_DEV_ROLE_ARN`, `AWS_APPLY_PROD_ROLE_ARN`, `DEV_AUTO_APPLY` (screenshot with the ARN values cut out)
-- [ ] **Secrets**: `PLAN_ENCRYPTION_KEY` exists (GitHub never shows the value)
+- [ ] **Secrets and variables**, **Actions**, tab **Variables**: only `TF_STATE_BUCKET` and `DEV_AUTO_APPLY`, and no `AWS_*_ROLE_ARN` variable (screenshot)
+- [ ] Tab **Secrets**: `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_DEV_ROLE_ARN`, `AWS_APPLY_PROD_ROLE_ARN` and `PLAN_ENCRYPTION_KEY` (screenshot; GitHub shows the names only and never a value)
 
 ## Merge to main with DEV_AUTO_APPLY = true
 
@@ -84,6 +86,7 @@ Set `DEV_AUTO_APPLY` to `true`, then merge the pull request with "Create a merge
 URL of the `cd.yml` run:
 
 - [ ] `deploy-dev` ran in the `dev` environment (the run page shows the deployment)
+- [ ] The inputs at the top of each **Configure AWS credentials** step, in `deploy-dev` and in `plan-prod`, show `role-to-assume: ***`, not the ARN
 - [ ] The log of `deploy-dev` ends with an "Apply complete!" line: ___
 - [ ] The log and the job summary contain no unmasked account ID
 - [ ] The job summary of `plan-prod` says "skipped: prod state is empty", the job is green and uploaded no artifact
@@ -95,12 +98,12 @@ Two manual runs on `main` show that the result of `deploy-dev` decides whether p
 
 To start a run: **Actions**, **CD**, **Run workflow**, branch `main`, **Run workflow**. The workflow has no input: a manual run plans prod even when the prod state is empty. The same steps rebuild prod after a teardown.
 
-**Run 1: deploy-dev fails.** `DEV_AUTO_APPLY` is still `true` from the previous section. In **Settings**, **Secrets and variables**, **Actions**, **Variables**, edit `AWS_APPLY_DEV_ROLE_ARN` and add `-missing` at the end of the value, so it names a role that does not exist. Start a manual run. `deploy-dev` is expected to fail at "Configure AWS credentials", before `terraform init`, so nothing changes in AWS. Prod is still empty, so a `plan-prod` that ran by mistake would plan a full create; if `deploy-prod` then asks for a review, reject it.
+**Run 1: deploy-dev fails.** `DEV_AUTO_APPLY` is still `true` from the previous section. In **Settings**, **Secrets and variables**, **Actions**, tab **Secrets**, edit the secret `AWS_APPLY_DEV_ROLE_ARN`. GitHub never shows the old value, so type the new value in full: paste the whole output of `terraform output -raw ci_apply_dev_role_arn` (in `bootstrap/`), then add `-missing` at its end, so it names a role that does not exist, and save. Do not paste the ARN here or into a file. Start a manual run. `deploy-dev` is expected to fail at "Configure AWS credentials", before `terraform init`, so nothing changes in AWS. Prod is still empty, so a `plan-prod` that ran by mistake would plan a full create; if `deploy-prod` then asks for a review, reject it.
 
 URL of run 1:
 
 - [ ] `deploy-dev` failed, and `plan-prod` did not run (skipped, no prod plan, no artifact); `deploy-prod` is skipped and the run asks for no review
-- [ ] `AWS_APPLY_DEV_ROLE_ARN` is back to its real value (`-missing` removed)
+- [ ] The secret `AWS_APPLY_DEV_ROLE_ARN` is back to its real value: the plain output of `terraform output -raw ci_apply_dev_role_arn` was pasted again and saved over the `-missing` value. GitHub cannot show it; the next `deploy-dev` that passes **Configure AWS credentials** proves it
 
 **Run 2: DEV_AUTO_APPLY off, first prod deployment.** Set `DEV_AUTO_APPLY` to `false`, or delete it, then start a manual run. This run builds prod; the next two sections use it.
 
@@ -132,7 +135,9 @@ Download the artifact of `plan-prod` from the page of run 2. GitHub delivers it 
 
 - [ ] Screenshot: `deploy-prod` shows "Waiting for review" before the approval
 - [ ] After **Review deployments**, **Approve and deploy**, the job log shows the download, the decryption and `terraform apply` of the saved `tfplan`, with no `terraform plan` step in this job
+- [ ] The inputs at the top of the **Configure AWS credentials** step of `deploy-prod` show `role-to-assume: ***`
 - [ ] The "Apply complete!" numbers equal the "Plan:" line of `plan-prod`: ___
+- [ ] Nobody cancelled the run while `deploy-dev` or `deploy-prod` was running, and neither job reached its `timeout-minutes` of 60 (`docs/runbook.md`, "A deployment job was cancelled or timed out (Task 16)"). If one was cancelled or timed out, follow that section before anything else runs Terraform in that environment, and record it here
 
 ## Merge with DEV_AUTO_APPLY = false
 

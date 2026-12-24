@@ -39,14 +39,29 @@ On the final code of `main`, the first deployment of `bootstrap/` (step 4 of the
 
 ## Email subscription
 
-Click **Confirm subscription** in the email from AWS Notifications.
+Choose the way before you click anything in the email from AWS Notifications (`docs/runbook.md`, "Confirm the email subscription"):
+
+- the link: click **Confirm subscription** in the email; or
+- safer, the AWS CLI: copy the link without opening it and confirm with `aws sns confirm-subscription` and `--authenticate-on-unsubscribe true`, as in the runbook, "Optional: confirm so that unsubscribing needs AWS credentials". Then only the topic owner and the subscription owner can unsubscribe the address, with AWS credentials, so a click on the unsubscribe link of an alarm email (by a person or a mail scanner) does not end the alerts.
+
+Confirmed by (link or AWS CLI): ___
 
 ```text
 > aws sns list-subscriptions --region ap-southeast-1 --query "Subscriptions[?Protocol=='email'].[Protocol,contains(SubscriptionArn, 'PendingConfirmation')]" --output table
 (paste the table; the second column must be False)
 ```
 
+With the AWS CLI way, also run these read-only commands. `$topic` and `$sub` hold the account ID: do not paste them.
+
+```text
+> $topic = aws sns list-topics --query "Topics[?ends_with(TopicArn, ':devop2-alerts')].TopicArn | [0]" --output text --region ap-southeast-1
+> $sub = aws sns list-subscriptions-by-topic --topic-arn $topic --query "Subscriptions[?Protocol=='email'].SubscriptionArn | [0]" --output text --region ap-southeast-1
+> aws sns get-subscription-attributes --subscription-arn $sub --query "Attributes.ConfirmationWasAuthenticated" --output text --region ap-southeast-1
+(paste the output; expected with the AWS CLI way: true)
+```
+
 - [ ] The SNS console shows the subscription as Confirmed
+- [ ] With the AWS CLI way: `ConfirmationWasAuthenticated` is `true`
 
 ## dev plan and apply
 
