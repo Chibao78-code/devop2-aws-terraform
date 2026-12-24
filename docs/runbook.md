@@ -327,7 +327,7 @@ Expected with method A: 0 or very few failed requests. Through the Auto Scaling 
 
 Expected with method B: a few failed requests are possible. The load balancer keeps sending requests to the instance until 2 health checks fail (about 20 seconds with the settings of `modules/alb`). Record the number either way.
 
-With both methods, for about 5 minutes one instance serves everything, then the replacement becomes healthy in the same zone as the lost one.
+With both methods, for about 5 minutes one instance serves everything, then the replacement becomes healthy in the same zone as the lost one. During that time fewer than `asg_min_size` (2) targets are healthy, so the alarm `devop2-dev-low-healthy-hosts` of Task 12 sends an ALARM email after 2 to 3 minutes and an OK email when the replacement is healthy; write both in the timeline of the postmortem.
 
 Write the postmortem of this drill with the template below.
 
@@ -504,7 +504,7 @@ prod sets `alb_deletion_protection = true` in `envs/prod/terraform.tfvars`. AWS 
 
 ## Alert topic and alarms (Task 12)
 
-`bootstrap/` holds the SNS topic `devop2-alerts`, its KMS key `alias/devop2-alerts` and the email subscription; each environment adds four CloudWatch alarms, `devop2-<env>-unhealthy-hosts`, `-target-5xx`, `-elb-5xx` and `-cpu-high` (`modules/monitoring/README.md` says what each one means). Every alarm emails on ALARM and on OK. The environment plans read the topic by name, so they fail with a "not found" error until `bootstrap/` has created it.
+`bootstrap/` holds the SNS topic `devop2-alerts`, its KMS key `alias/devop2-alerts` and the email subscription; each environment adds four CloudWatch alarms, `devop2-<env>-low-healthy-hosts`, `-target-5xx`, `-elb-5xx` and `-cpu-high` (`modules/monitoring/README.md` says what each one means). Every alarm emails on ALARM and on OK. The environment plans read the topic by name, so they fail with a "not found" error until `bootstrap/` has created it.
 
 ### Confirm the email subscription
 
@@ -526,11 +526,13 @@ Four rows, each with 1 ALARM action and 1 OK action. After the instances are hea
 
 Every deployment that creates the alarms sends up to four OK emails, one per alarm that leaves `INSUFFICIENT_DATA`: OK actions run on a change into OK from any other state ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), `OKActions`). They report no incident. An OK email that ends an incident follows an ALARM email of the same alarm, and its previous state (`OldStateValue` in the notification) is `ALARM`, not `INSUFFICIENT_DATA`.
 
+The very first deployment of an environment may also send one ALARM email of `devop2-<env>-low-healthy-hosts`, then its OK email: the first instances register in the target group while they still boot, so for a few minutes fewer than `asg_min_size` targets are healthy. Later deployments (an instance refresh at 100 to 200 percent) and a scale out or in keep at least `asg_min_size` healthy targets, so they send no ALARM email. Whether the load balancer publishes `HealthyHostCount` while no request arrives is to verify on the first deployment: send no request for 15 minutes, then run the `describe-alarms` command above and record the state of `devop2-<env>-low-healthy-hosts`. `OK` means that the metric arrives without traffic; `INSUFFICIENT_DATA` means that it does not, and the alarm then sends no email on an idle environment.
+
 ### Alarm drill: stop the app on one instance
 
-Run it on `envs/dev` only when `devop2-dev-unhealthy-hosts` is `OK` and the OK emails of the deployment have arrived. The steps with explanations are in `docs/learning/task-12.md`, step 3.
+Run it on `envs/dev` only when `devop2-dev-low-healthy-hosts` is `OK` and the emails of the deployment have arrived. The steps with explanations are in `docs/learning/task-12.md`, step 3.
 
-The group uses the ELB health check and replaces a failed instance. A deregistered target no longer counts in `UnHealthyHostCount` ([ALB metrics](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html)), so if the group removes the instance before the alarm has seen two unhealthy periods of 60 seconds, the alarm may never fire. Suspend the `ReplaceUnhealthy` process for the drill: the group still marks the instance unhealthy but does not replace it ([how suspended processes affect other processes](https://docs.aws.amazon.com/autoscaling/ec2/userguide/understand-how-suspending-processes-affects-other-processes.html)).
+dev runs `asg_min_size = 2` instances, and the alarm fires when fewer than 2 targets are healthy for 2 periods of 60 seconds (`modules/monitoring/README.md`). Stopping the app on one instance leaves 1 healthy target. Suspend the `ReplaceUnhealthy` process for the drill: the group still marks the instance unhealthy but does not replace it ([how suspended processes affect other processes](https://docs.aws.amazon.com/autoscaling/ec2/userguide/understand-how-suspending-processes-affects-other-processes.html)), so the healthy count stays at 1 until you start the app again, and the ALARM and OK emails follow your two commands instead of the boot time of a replacement.
 
 1. **changes AWS**: suspend the replacement, then check (read-only) that the second command prints `ReplaceUnhealthy`:
 
@@ -539,15 +541,15 @@ The group uses the ELB health check and replaces a failed instance. A deregister
    aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
    ```
 
-2. In a Session Manager session on one instance: `sudo systemctl stop app`. Expected: the target turns `unhealthy` after about 20 seconds, and the ALARM email of `devop2-dev-unhealthy-hosts` arrives after 2 to 3 minutes. If none arrives within 5 minutes, record the alarm **History** and `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --max-items 5 --query "Activities[].[StartTime,StatusCode,Description]" --output table --region ap-southeast-1`. The `--query` leaves out `AutoScalingGroupARN`, which contains the account ID; the actions in the alarm **History** name the topic ARN, which contains it too, so mask it there.
-3. After the ALARM email: `sudo systemctl start app` in the same session. Expected: the target turns `healthy` after about 20 seconds, and the OK email of the same alarm arrives 1 to 2 minutes later.
+2. In a Session Manager session on one instance: `sudo systemctl stop app`. Expected: the target turns `unhealthy` after about 20 seconds, 1 healthy target is left, below the minimum of 2, and the ALARM email of `devop2-dev-low-healthy-hosts` arrives after 2 to 3 minutes. If none arrives within 5 minutes, record the alarm **History** and `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --max-items 5 --query "Activities[].[StartTime,StatusCode,Description]" --output table --region ap-southeast-1`. The `--query` leaves out `AutoScalingGroupARN`, which contains the account ID; the actions in the alarm **History** name the topic ARN, which contains it too, so mask it there.
+3. After the ALARM email: `sudo systemctl start app` in the same session. Expected: the target turns `healthy` after about 20 seconds, 2 healthy targets again, and the OK email of the same alarm arrives 1 to 2 minutes later.
 4. **changes AWS**: resume the replacement right after the OK email. The `describe-auto-scaling-groups` command of step 1 then prints nothing:
 
    ```powershell
    aws autoscaling resume-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
    ```
 
-   The group may now replace the drill instance, because it marked the instance unhealthy while the process was suspended. That is expected and sends no new ALARM email. Never leave the process suspended: a really failed instance would not be replaced.
+   The group may now replace the drill instance, because it marked the instance unhealthy while the process was suspended. It terminates the instance and then launches a new one, so 1 target is healthy until the new instance has booted, and a second ALARM email and its OK email of `devop2-dev-low-healthy-hosts` can follow. That is expected; record both in the evidence. Never leave the process suspended: a really failed instance would not be replaced.
 
 Flags from the AWS CLI reference ([suspend-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/suspend-processes.html), [resume-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/resume-processes.html)), read 2026-12-22.
 

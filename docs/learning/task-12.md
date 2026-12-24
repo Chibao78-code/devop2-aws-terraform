@@ -7,7 +7,7 @@ Sau task này:
 - `bootstrap/` có một **SNS topic** `devop2-alerts`, mã hóa bằng **key KMS riêng** `alias/devop2-alerts` (rotation bật, deletion window 7 ngày), và một **subscription email** tới địa chỉ trong `TF_VAR_alert_email`.
 - `bootstrap/` có công tắc `activate_cost_allocation_tags` (mặc định `false`). Bật lên thì Terraform kích hoạt hai **cost allocation tag** `Project` và `Environment`, để Cost Explorer nhóm hóa đơn theo dự án và theo môi trường.
 - Module mới `modules/monitoring` tạo 4 **CloudWatch alarm** cho một môi trường:
-  - `devop2-<env>-unhealthy-hosts`: có target không qua health check `/health`;
+  - `devop2-<env>-low-healthy-hosts`: số target khỏe (qua health check `/health`) thấp hơn số máy tối thiểu `asg_min_size`, tức site đang chạy dưới công suất tối thiểu hoặc đã sập;
   - `devop2-<env>-target-5xx`: app trả lỗi 5XX;
   - `devop2-<env>-elb-5xx`: chính load balancer trả 5XX (ví dụ 503 khi không còn target khỏe);
   - `devop2-<env>-cpu-high`: CPU trung bình của Auto Scaling Group cao.
@@ -36,6 +36,8 @@ Task này giải quyết vấn đề 9 trong `README.md` (khách báo sự cố 
 | `docs/runbook.md` | Bước 2 của bootstrap đặt thêm `TF_VAR_alert_email`; mục mới "Alert topic and alarms (Task 12)"; số resource khi gỡ prod là 45 |
 
 Kết quả test: `bootstrap` ra `Success! 30 passed, 0 failed.`; `modules/monitoring` ra `Success! 18 passed, 0 failed.`; `envs/dev` ra `Success! 24 passed, 0 failed.`; `envs/prod` ra `Success! 12 passed, 0 failed.`
+
+> **Cập nhật 2026-12-24 (rà soát cuối).** Alarm `devop2-<env>-unhealthy-hosts` (`UnHealthyHostCount` từ 1 trở lên) được thay bằng `devop2-<env>-low-healthy-hosts` (`HealthyHostCount`, `Maximum`, dưới `min_healthy_hosts` trong 2 chu kỳ 60 giây, `treat_missing_data = "missing"`); root truyền `min_healthy_hosts = var.asg_min_size`. Lý do: ASG đăng ký máy mới vào target group trước khi máy boot xong, nên alarm cũ báo ALARM ở mỗi lần deploy hay scale out (`modules/monitoring/README.md`, mục "Why the healthy count, and not the unhealthy count"). Các bước dưới đây đã theo alarm mới; số test ở đoạn trên là của branch Task 12.
 
 ## Bạn cần làm
 
@@ -95,9 +97,13 @@ aws cloudwatch describe-alarms --region ap-southeast-1 --alarm-name-prefix devop
 
 4 dòng, mỗi dòng 1 ALARM action và 1 OK action. Alarm CPU có thể ở `INSUFFICIENT_DATA` trong 10 phút đầu; đó là bình thường.
 
-**Email OK sau mỗi lần deploy.** Alarm mới tạo bắt đầu ở `INSUFFICIENT_DATA`. CloudWatch chạy OK action mỗi khi alarm chuyển sang OK "từ bất kỳ trạng thái nào khác" ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), mục `OKActions`), kể cả từ `INSUFFICIENT_DATA`. Vì vậy sau mỗi lần dựng dev (hay prod) bạn có thể nhận tới 4 email OK: 3 email trong vài phút đầu và email của alarm CPU sau khoảng 10 phút. Các email này không báo sự cố nào. Ghi giờ của chúng lại; chúng không phải email của diễn tập ở bước 3. Cách phân biệt: email OK kết thúc một sự cố luôn tới sau email ALARM của cùng alarm, và trạng thái trước đó trong email là `ALARM` (trường `OldStateValue` của thông báo), còn email OK sau deploy có trạng thái trước đó là `INSUFFICIENT_DATA`. Trạng thái trước đó nằm ở dòng nào trong email dạng chữ thường: cần kiểm chứng ở email đầu tiên.
+**Email OK sau mỗi lần deploy.** Alarm mới tạo bắt đầu ở `INSUFFICIENT_DATA`. CloudWatch chạy OK action mỗi khi alarm chuyển sang OK "từ bất kỳ trạng thái nào khác" ([PutMetricAlarm](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/API_PutMetricAlarm.html), mục `OKActions`), kể cả từ `INSUFFICIENT_DATA`. Vì vậy sau mỗi lần dựng dev (hay prod) bạn có thể nhận tới 4 email OK: 2 email của hai alarm 5XX trong vài phút đầu, email của `low-healthy-hosts` khi các máy đầu tiên qua health check, và email của alarm CPU sau khoảng 10 phút. Các email này không báo sự cố nào. Ghi giờ của chúng lại; chúng không phải email của diễn tập ở bước 3. Cách phân biệt: email OK kết thúc một sự cố luôn tới sau email ALARM của cùng alarm, và trạng thái trước đó trong email là `ALARM` (trường `OldStateValue` của thông báo), còn email OK sau deploy có trạng thái trước đó là `INSUFFICIENT_DATA`. Trạng thái trước đó nằm ở dòng nào trong email dạng chữ thường: cần kiểm chứng ở email đầu tiên.
 
 Prod (nếu bạn dựng prod trong buổi này, theo Task 11): plan từ state rỗng là `Plan: 45 to add, 0 to change, 0 to destroy.` (41 của Task 11 + 4 alarm, đo bằng mock), và lệnh gỡ trong runbook giờ là `45 to destroy`.
+
+**Email ALARM ở lần dựng đầu tiên.** Lần dựng đầu của một môi trường có thể gửi thêm một email **ALARM** của `devop2-dev-low-healthy-hosts`, rồi email OK của nó: các máy đầu tiên được đăng ký vào target group khi chúng còn đang boot, nên trong vài phút số target khỏe là 0, dưới mức 2. Đó không phải sự cố; ghi giờ vào evidence. Các lần deploy sau (instance refresh 100 tới 200 phần trăm), scale out và scale in luôn giữ ít nhất `asg_min_size` target khỏe, nên không gửi ALARM.
+
+**Cần kiểm chứng: metric có được gửi khi không có request không.** Sau khi dev chạy ổn, đừng gửi request nào trong 15 phút, rồi chạy lại lệnh `describe-alarms` ở trên. Alarm `devop2-dev-low-healthy-hosts` ở `OK` nghĩa là load balancer vẫn gửi `HealthyHostCount` khi không có traffic; ở `INSUFFICIENT_DATA` nghĩa là không, và khi đó alarm không gửi email nào trên một môi trường không có traffic. Ghi kết quả vào evidence.
 
 ### Bước 2. Xác nhận email subscription
 
@@ -111,7 +117,7 @@ Cột thứ hai phải là `False`. Còn `True` thì chưa có email cảnh báo
 
 ### Bước 3. Diễn tập: dừng app trên một máy
 
-Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh `describe-alarms` ở bước 1) và các email OK sau lần deploy đã tới, để không nhầm chúng với email OK của diễn tập.
+Chỉ bắt đầu khi alarm `devop2-dev-low-healthy-hosts` đang ở `OK` (lệnh `describe-alarms` ở bước 1) và các email sau lần deploy đã tới, để không nhầm chúng với email của diễn tập.
 
 1. **Tạm dừng việc ASG thay máy hỏng.** Đây là lệnh có tác động lên AWS; bạn tự chạy, agent không chạy:
 
@@ -125,9 +131,9 @@ Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh
    aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names devop2-dev-app --query "AutoScalingGroups[0].SuspendedProcesses[].ProcessName" --output text --region ap-southeast-1
    ```
 
-   Vì sao: ASG dùng ELB health check, nên nó thay máy hỏng. Khi máy hỏng bị gỡ khỏi target group, nó không còn được đếm trong `UnHealthyHostCount` (gỡ đăng ký target không làm tăng số này, theo [tài liệu metric của ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html)). Nếu ASG gỡ máy trước khi alarm đủ 2 chu kỳ 60 giây, alarm có thể không bao giờ vào ALARM. Khi `ReplaceUnhealthy` tạm dừng, ASG vẫn đánh dấu máy là Unhealthy nhưng không thay nó ([EC2 Auto Scaling, How suspended processes affect other processes](https://docs.aws.amazon.com/autoscaling/ec2/userguide/understand-how-suspending-processes-affects-other-processes.html)). Tên lệnh và flag theo [AWS CLI reference, suspend-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/suspend-processes.html) và [resume-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/resume-processes.html), tra ngày 2026-12-22.
+   Vì sao: dev có `asg_min_size = 2`, và alarm báo khi số target khỏe dưới 2 trong 2 chu kỳ 60 giây. Dừng app trên một máy thì còn 1 target khỏe. ASG dùng ELB health check, nên bình thường nó sẽ thay máy hỏng: xóa máy rồi mới bật máy mới, và số target khỏe chỉ trở lại 2 khi máy mới boot xong. Khi `ReplaceUnhealthy` tạm dừng, ASG vẫn đánh dấu máy là Unhealthy nhưng không thay nó ([EC2 Auto Scaling, How suspended processes affect other processes](https://docs.aws.amazon.com/autoscaling/ec2/userguide/understand-how-suspending-processes-affects-other-processes.html)). Nhờ vậy số target khỏe giữ ở 1 cho tới khi bạn bật app lại, và email ALARM, OK đi theo đúng hai lệnh của bạn, không phụ thuộc thời gian boot của máy thay thế. Tên lệnh và flag theo [AWS CLI reference, suspend-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/suspend-processes.html) và [resume-processes](https://docs.aws.amazon.com/cli/latest/reference/autoscaling/resume-processes.html), tra ngày 2026-12-22.
 
-2. Ghi giờ (một múi giờ cho cả bảng trong evidence). Ở một cửa sổ khác, gửi request đều để load balancer có số liệu (CloudWatch chỉ nhận metric của ALB khi có request; có cần cho `UnHealthyHostCount` hay không: cần kiểm chứng):
+2. Ghi giờ (một múi giờ cho cả bảng trong evidence). Ở một cửa sổ khác, gửi request đều để load balancer có số liệu (CloudWatch chỉ nhận một số metric của ALB khi có request; `HealthyHostCount` có cần request hay không: cần kiểm chứng, xem bước 1):
 
    ```powershell
    $dns = terraform output -raw alb_dns_name
@@ -145,7 +151,7 @@ Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh
 
 4. Mong đợi:
    - Khoảng 20 giây sau, target của máy đó thành `unhealthy` (2 lần health check cách nhau 10 giây, `modules/alb`). ASG đánh dấu máy là Unhealthy nhưng không thay, nên target vẫn nằm trong target group.
-   - Khoảng 2 đến 3 phút sau, email **ALARM** của `devop2-dev-unhealthy-hosts` (2 chu kỳ 60 giây có ít nhất 1 target unhealthy).
+   - Khoảng 2 đến 3 phút sau, email **ALARM** của `devop2-dev-low-healthy-hosts` (2 chu kỳ 60 giây chỉ còn 1 target khỏe, dưới mức 2).
    - Email ALARM của `devop2-dev-target-5xx` hay `devop2-dev-elb-5xx` có thể tới hoặc không: máy còn lại vẫn trả lời, nên thường không có 5XX.
    - Sau 5 phút vẫn chưa có email ALARM: đọc tab **History** của alarm và `aws autoscaling describe-scaling-activities --auto-scaling-group-name devop2-dev-app --region ap-southeast-1 --max-items 5` (chỉ đọc), ghi cả hai vào evidence và gửi cho team trước khi làm lại.
 
@@ -155,7 +161,7 @@ Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh
    sudo systemctl start app
    ```
 
-   Khoảng 20 giây sau target thành `healthy` (2 lần health check đạt), và 1 đến 2 phút sau có email **OK** của cùng alarm. Email OK này phải tới sau email ALARM, và trạng thái trước đó trong email là `ALARM`, không phải `INSUFFICIENT_DATA` (xem "Email OK sau mỗi lần deploy" ở bước 1).
+   Khoảng 20 giây sau target thành `healthy` (2 lần health check đạt), lại có 2 target khỏe, và 1 đến 2 phút sau có email **OK** của cùng alarm. Email OK này phải tới sau email ALARM, và trạng thái trước đó trong email là `ALARM`, không phải `INSUFFICIENT_DATA` (xem "Email OK sau mỗi lần deploy" ở bước 1).
 
 6. **Mở lại việc thay máy**, ngay sau khi có email OK. Lệnh có tác động lên AWS; bạn tự chạy:
 
@@ -163,9 +169,9 @@ Chỉ bắt đầu khi alarm `devop2-dev-unhealthy-hosts` đang ở `OK` (lệnh
    aws autoscaling resume-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
    ```
 
-   Lệnh `describe-auto-scaling-groups` ở bước 1 giờ không in gì. ASG có thể thay ngay máy vừa diễn tập, vì nó đã đánh dấu máy đó Unhealthy trong lúc tạm dừng (tài liệu EC2 Auto Scaling ở bước 1). Việc này bình thường: target bị gỡ không làm tăng `UnHealthyHostCount`, nên không có email ALARM mới. Đừng bỏ bước này: khi `ReplaceUnhealthy` còn tạm dừng, một máy hỏng thật sẽ không được thay.
+   Lệnh `describe-auto-scaling-groups` ở bước 1 giờ không in gì. ASG có thể thay ngay máy vừa diễn tập, vì nó đã đánh dấu máy đó Unhealthy trong lúc tạm dừng (tài liệu EC2 Auto Scaling ở bước 1). Nó xóa máy rồi mới bật máy mới, nên chỉ còn 1 target khỏe cho tới khi máy mới boot xong, và có thể có thêm một cặp email ALARM rồi OK của `devop2-dev-low-healthy-hosts`. Việc này bình thường: site thật sự chạy dưới mức tối thiểu trong lúc đó. Ghi cả hai email vào evidence. Đừng bỏ bước này: khi `ReplaceUnhealthy` còn tạm dừng, một máy hỏng thật sẽ không được thay.
 
-7. Ghi giờ từng sự kiện vào bảng trong `docs/evidence/task-12.md`. Trên console CloudWatch, alarm `devop2-dev-unhealthy-hosts`, tab **History**: có chuyển sang ALARM, về OK, và dòng `Successfully executed action arn:aws:sns:...`. Nếu thấy lỗi nhắc tới encryption key, key policy chưa cho CloudWatch dùng key (ADR 0008); gửi ảnh cho team.
+7. Ghi giờ từng sự kiện vào bảng trong `docs/evidence/task-12.md`. Trên console CloudWatch, alarm `devop2-dev-low-healthy-hosts`, tab **History**: có chuyển sang ALARM, về OK, và dòng `Successfully executed action arn:aws:sns:...`. Nếu thấy lỗi nhắc tới encryption key, key policy chưa cho CloudWatch dùng key (ADR 0008); gửi ảnh cho team.
 8. Dừng vòng `curl.exe` bằng Ctrl+C.
 
 ### Bước 4. Bật cost allocation tag (khoảng 24 giờ sau)
@@ -203,11 +209,11 @@ Mong đợi: `Plan: 0 to add, 0 to change, 43 to destroy.` và `Destroy complete
 
 ## Khái niệm chính
 
-**Metric, period, evaluation period.** Một metric là một chuỗi số theo thời gian, ví dụ `UnHealthyHostCount` của một target group. CloudWatch gom các điểm dữ liệu trong mỗi **period** (ở đây 60 giây cho ALB, 300 giây cho CPU) bằng một **statistic** (`Maximum`, `Sum`, `Average`). Alarm so giá trị của mỗi period với **threshold**; cần đủ **evaluation_periods** period liên tiếp vượt ngưỡng thì mới vào ALARM. 2 period 60 giây nghĩa là một lỗi chớp nhoáng 30 giây không gửi email, còn lỗi kéo dài 2 phút thì có.
+**Metric, period, evaluation period.** Một metric là một chuỗi số theo thời gian, ví dụ `HealthyHostCount` của một target group. CloudWatch gom các điểm dữ liệu trong mỗi **period** (ở đây 60 giây cho ALB, 300 giây cho CPU) bằng một **statistic** (`Maximum`, `Sum`, `Average`). Alarm so giá trị của mỗi period với **threshold** bằng một phép so sánh (`LessThanThreshold` cho số target khỏe, `GreaterThanOrEqualToThreshold` cho các alarm còn lại); cần đủ **evaluation_periods** period liên tiếp vượt ngưỡng thì mới vào ALARM. 2 period 60 giây nghĩa là một lỗi chớp nhoáng 30 giây không gửi email, còn lỗi kéo dài 2 phút thì có.
 
 **Ba trạng thái.** `OK` (dưới ngưỡng), `ALARM` (vượt ngưỡng đủ số period), `INSUFFICIENT_DATA` (chưa đủ dữ liệu, ví dụ alarm vừa tạo). Alarm chỉ chạy action khi **đổi** trạng thái, không gửi lại mỗi phút khi lỗi còn đó. Ở đây `alarm_actions` và `ok_actions` cùng trỏ tới topic, nên bạn nhận email lúc bắt đầu và lúc hết sự cố; `insufficient_data_actions` để trống, vì môi trường mới dựng hay vừa gỡ luôn thiếu dữ liệu. OK action chạy cả khi alarm đi từ `INSUFFICIENT_DATA` sang OK, nên mỗi lần dựng môi trường cũng có tới 4 email OK (bước 1).
 
-**`treat_missing_data`.** Trang metric của ALB ghi điều kiện gửi số liệu riêng cho từng metric. `HTTPCode_ELB_5XX_Count` chỉ được gửi khi khác 0, nên một phút không có lỗi từ load balancer thì **không có điểm dữ liệu**. `HTTPCode_Target_5XX_Count` được gửi khi target group có target đã đăng ký. Với cả hai, một phút không có 5XX không tạo điểm dữ liệu nào vượt ngưỡng. `notBreaching` coi điểm thiếu là "không vượt ngưỡng", nên alarm về OK khi lỗi hết. Giá trị mặc định `missing` sẽ giữ alarm ở trạng thái cũ hoặc thành `INSUFFICIENT_DATA`. Alarm CPU dùng `missing`: không có số CPU nghĩa là không có máy, và việc đó đã có các alarm khác báo.
+**`treat_missing_data`.** Trang metric của ALB ghi điều kiện gửi số liệu riêng cho từng metric. `HTTPCode_ELB_5XX_Count` chỉ được gửi khi khác 0, nên một phút không có lỗi từ load balancer thì **không có điểm dữ liệu**. `HTTPCode_Target_5XX_Count` được gửi khi target group có target đã đăng ký. Với cả hai, một phút không có 5XX không tạo điểm dữ liệu nào vượt ngưỡng. `notBreaching` coi điểm thiếu là "không vượt ngưỡng", nên alarm về OK khi lỗi hết. Với `missing` (giá trị mặc định), nếu mọi điểm trong khoảng đánh giá đều thiếu thì alarm chuyển sang `INSUFFICIENT_DATA`; giữ nguyên trạng thái cũ là việc của `ignore`, không phải của `missing` ([CloudWatch, how alarms treat missing data](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarms-and-missing-data.html), tra ngày 2026-12-24). Alarm `low-healthy-hosts` và alarm CPU dùng `missing`. `HealthyHostCount` chỉ được gửi khi target group có target đã đăng ký: không có số liệu không có nghĩa là "khỏe" (`notBreaching` sẽ báo OK sai), và `breaching` sẽ biến một môi trường không có traffic thành ALARM nếu metric không được gửi khi không có request (cần kiểm chứng, bước 1). Không có số CPU nghĩa là không có máy, không phải CPU thấp; alarm CPU khi đó sang `INSUFFICIENT_DATA` và không gửi email. Lưu ý: không alarm nào báo một group không còn target nào được đăng ký; `elb-5xx` chỉ báo khi khách gửi request và nhận ít nhất 5 câu trả lời 503 trong một phút. Group luôn giữ ít nhất `min_size` máy, nên trường hợp này chỉ xảy ra khi chính group hỏng.
 
 **Vì sao CloudWatch cần key KMS riêng.** Topic mã hóa nghĩa là ai gửi vào topic cũng phải dùng được key (`kms:GenerateDataKey*`, `kms:Decrypt`). CloudWatch là một dịch vụ AWS, được cấp quyền qua **key policy** bằng service principal `cloudwatch.amazonaws.com`. Key AWS quản lý `aws/sns` có key policy không sửa được, nên không cấp được cho CloudWatch; alarm sẽ báo lỗi "does not have authorization to access the SNS topic encryption key" và không có email nào tới.
 
@@ -247,9 +253,9 @@ status   = "Active"
 
 Tên thuộc tính `tag_key` và `status` lấy từ tài liệu provider v6.75.0; `terraform validate` cũng xác nhận. Tài liệu đó không có thuộc tính `region` cho resource này, tức là resource toàn cục, không cần provider ở `us-east-1`.
 
-`modules/monitoring/main.tf`: một map `local.alarms` mô tả 4 alarm (metric, statistic, dimension, ngưỡng, period, `treat_missing_data`, mô tả), và một `aws_cloudwatch_metric_alarm.this` với `for_each` theo khóa `unhealthy_hosts`, `target_5xx`, `elb_5xx`, `cpu_high`. Dimension `LoadBalancer` là `app/<tên>/<id>` và `TargetGroup` là `targetgroup/<tên>/<id>`, đúng là phần cuối ARN, tức output `alb_arn_suffix` và `target_group_arn_suffix` của `modules/alb` (Task 6). `AutoScalingGroupName` có cả khi chỉ bật basic monitoring (tài liệu EC2), và basic monitoring gửi số CPU mỗi 5 phút, nên period của CPU ít nhất 300 giây (validation của biến).
+`modules/monitoring/main.tf`: một map `local.alarms` mô tả 4 alarm (metric, statistic, dimension, phép so sánh, ngưỡng, period, `treat_missing_data`, mô tả), và một `aws_cloudwatch_metric_alarm.this` với `for_each` theo khóa `low_healthy_hosts`, `target_5xx`, `elb_5xx`, `cpu_high`. Dimension `LoadBalancer` là `app/<tên>/<id>` và `TargetGroup` là `targetgroup/<tên>/<id>`, đúng là phần cuối ARN, tức output `alb_arn_suffix` và `target_group_arn_suffix` của `modules/alb` (Task 6). `AutoScalingGroupName` có cả khi chỉ bật basic monitoring (tài liệu EC2), và basic monitoring gửi số CPU mỗi 5 phút, nên period của CPU ít nhất 300 giây (validation của biến).
 
-Với `UnHealthyHostCount`, AWS khuyên `Minimum` nếu chỉ muốn báo khi mọi node của load balancer đều thấy target hỏng, và `Maximum` hoặc `Average` nếu muốn biết sớm. Module dùng `Maximum` theo backlog, để một máy hỏng được báo trong khoảng 2 phút.
+Alarm `low_healthy_hosts` đọc `HealthyHostCount` với statistic `Maximum` và `LessThanThreshold`, ngưỡng là biến `min_healthy_hosts`. Theo trang metric của ALB, `Minimum` và `Maximum` là giá trị nhỏ nhất và lớn nhất trong các điểm dữ liệu mà từng node của load balancer gửi; `Maximum` dưới ngưỡng nghĩa là mọi node đều thấy quá ít target khỏe.
 
 Root (`envs/dev/main.tf`, giống hệt prod):
 
@@ -265,10 +271,11 @@ module "monitoring" {
   alb_arn_suffix          = module.alb.alb_arn_suffix
   target_group_arn_suffix = module.alb.target_group_arn_suffix
   asg_name                = module.compute.asg_name
+  min_healthy_hosts       = var.asg_min_size
 }
 ```
 
-Module monitoring có output `alarms` (namespace, metric, dimension, action của từng alarm, đọc từ resource), vì test ở root chỉ đọc được output của module.
+Module monitoring có output `alarms` (namespace, metric, dimension, phép so sánh, ngưỡng, `treat_missing_data`, action của từng alarm, đọc từ resource), vì test ở root chỉ đọc được output của module.
 
 **Thử phá** (rồi trả lại như cũ):
 
@@ -286,7 +293,10 @@ Module monitoring có output `alarms` (namespace, metric, dimension, action củ
    Gợi ý: gửi vào topic mã hóa cần `kms:GenerateDataKey*` và `kms:Decrypt` trên key. CloudWatch được cấp qua key policy bằng service principal; key AWS quản lý có key policy không sửa được. Dùng customer managed key, key policy cho `cloudwatch.amazonaws.com` với điều kiện `aws:SourceAccount` và `aws:SourceArn`, topic policy cho `sns:Publish` cùng điều kiện. Kiểm bằng tab History của alarm.
 
 2. **`treat_missing_data` là gì, chọn giá trị nào cho alarm đếm lỗi 5XX?**
-   Gợi ý: ALB gửi `HTTPCode_ELB_5XX_Count` chỉ khi khác 0, nên phút không lỗi không có điểm dữ liệu; `HTTPCode_Target_5XX_Count` được gửi khi có target đã đăng ký, và phút không có 5XX không có điểm nào vượt ngưỡng. `notBreaching` coi thiếu là bình thường, alarm về OK khi hết lỗi. `missing` hay `breaching` sẽ làm alarm kẹt ở `INSUFFICIENT_DATA` hoặc báo động giả. Với CPU thì khác: không có số nghĩa là không có máy, nên để `missing` và dựa vào alarm khác.
+   Gợi ý: ALB gửi `HTTPCode_ELB_5XX_Count` chỉ khi khác 0, nên phút không lỗi không có điểm dữ liệu; `HTTPCode_Target_5XX_Count` được gửi khi có target đã đăng ký, và phút không có 5XX không có điểm nào vượt ngưỡng. `notBreaching` coi thiếu là bình thường, alarm về OK khi hết lỗi. `missing` sẽ đưa alarm sang `INSUFFICIENT_DATA` khi cả khoảng đánh giá không có điểm nào, còn `breaching` sẽ báo động giả. Với CPU thì khác: không có số nghĩa là không có máy, nên để `missing`; alarm sang `INSUFFICIENT_DATA` và không gửi email.
+
+4. **Vì sao alarm đếm target khỏe (`HealthyHostCount` dưới `min_size`) tốt hơn alarm đếm target hỏng (`UnHealthyHostCount` từ 1 trở lên)?**
+   Gợi ý: ASG đăng ký máy mới vào target group trước khi máy boot xong, nên máy mới bị đánh dấu unhealthy trong vài phút. Alarm đếm target hỏng vì vậy báo ALARM ở mỗi lần deploy, scale out hay thay máy, và email của sự cố thật lẫn trong email nhiễu. Instance refresh 100 tới 200 phần trăm và scale out luôn giữ các máy khỏe đang phục vụ, nên số target khỏe chỉ xuống dưới mức tối thiểu khi khách thật sự mất công suất. Đánh đổi: lần dựng đầu tiên vẫn có một email ALARM, và một máy hỏng khi group đang có nhiều hơn `min_size` máy sẽ không gây ALARM (group tự thay máy).
 
 3. **Cost allocation tag khác tag thường thế nào, và vì sao không bật được ngay?**
    Gợi ý: tag thường chỉ là nhãn trên resource; cost allocation tag là tag đã được kích hoạt trong Billing để hóa đơn và Cost Explorer nhóm theo nó. AWS chỉ cho kích hoạt sau khi đã thấy tag trên resource, có thể mất 24 giờ, và chỉ có số liệu cho chi phí phát sinh sau khi kích hoạt. Vì vậy công tắc mặc định tắt, bật ở lần deploy sau.
@@ -295,7 +305,7 @@ Module monitoring có output `alarms` (namespace, metric, dimension, action củ
 
 1. Trong `modules/monitoring`, thử đặt `cpu_period_seconds = 60` trong một run test mới. Vì sao validation từ chối? Nếu muốn period 60 giây thì phải bật gì trên launch template, và tốn thêm gì?
 2. Đọc lại bảng ALB metric trong `modules/monitoring/README.md`. Nếu muốn báo khi thời gian trả lời chậm, bạn dùng metric nào, statistic nào, `treat_missing_data` nào?
-3. Đổi `unhealthy_hosts_evaluation_periods` thành 1 trong một bản thử. Lợi và hại cho người trực là gì?
+3. Đổi `low_healthy_hosts_evaluation_periods` thành 1 trong một bản thử. Lợi và hại cho người trực là gì?
 
 ## Báo lại cho agent
 

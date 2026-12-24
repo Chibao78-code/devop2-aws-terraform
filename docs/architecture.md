@@ -306,7 +306,7 @@ sequenceDiagram
     A->>T: publish again when the state returns to OK
 ```
 
-- `modules/monitoring` creates four alarms per environment, named `devop2-<env>-unhealthy-hosts`, `-target-5xx`, `-elb-5xx` and `-cpu-high`, on `UnHealthyHostCount`, `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count` and `CPUUtilization` (`modules/monitoring/README.md`, "Alarms", has the thresholds). Each alarm has the topic in `alarm_actions` and `ok_actions`.
+- `modules/monitoring` creates four alarms per environment, named `devop2-<env>-low-healthy-hosts`, `-target-5xx`, `-elb-5xx` and `-cpu-high`, on `HealthyHostCount` (below `asg_min_size`), `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count` and `CPUUtilization` (`modules/monitoring/README.md`, "Alarms", has the thresholds and why the healthy count is watched instead of the unhealthy count). Each alarm has the topic in `alarm_actions` and `ok_actions`.
 - The root finds the topic by name (`data "aws_sns_topic" "alerts"`), because its ARN holds the account ID.
 - The topic policy lets `cloudwatch.amazonaws.com` publish, and the key policy lets it use the key, both only when `aws:SourceAccount` is this account and `aws:SourceArn` matches the alarms of this account and Region (`bootstrap/main.tf`, `aws_sns_topic.alerts` and `aws_kms_key.alerts`). The AWS managed key `aws/sns` would not work, because its key policy cannot be changed ([ADR 0008](adr/0008-alert-topic-encryption.md)).
 - The email subscription must be confirmed by hand once (`docs/runbook.md`, "Alert topic and alarms (Task 12)").
