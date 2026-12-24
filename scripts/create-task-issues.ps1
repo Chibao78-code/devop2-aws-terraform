@@ -155,7 +155,7 @@ $tasks = @(
         Title  = 'Monitoring, alerts, cost allocation tags'
         Goal   = 'The team learns about an outage before customers do.'
         Criteria = @(
-            'Four CloudWatch alarms: unhealthy hosts, target 5XX, ELB 5XX, CPU',
+            'Four CloudWatch alarms: low-healthy-hosts (fewer healthy targets than the group minimum), target 5XX, ELB 5XX, CPU',
             'Alarms send ALARM and OK to the SNS topic devop2-alerts',
             'Stopping the app on one instance sends an alarm email, then an OK email',
             'Cost allocation tags Project and Environment are activated'
@@ -224,6 +224,20 @@ function Get-IssueTitle {
     return ('Task {0:D2}: {1}' -f $Task.Number, $Task.Title)
 }
 
+# Runs a native command in its own scope with $ErrorActionPreference set to
+# 'Continue', so only $LASTEXITCODE decides. Windows PowerShell 5.1 turns a
+# line that a native command writes to a redirected stderr into an error
+# record, and with 'Stop' that record ends the script before the exit code
+# can be checked: "gh auth status" while gh is not signed in would print a
+# NativeCommandError instead of this script's message. The assignment below
+# is a local copy that ends with the function; the script keeps 'Stop'.
+function Invoke-NativeCommand {
+    param([scriptblock]$Command)
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    & $Command
+}
+
 function Get-IssueBody {
     param([hashtable]$Task)
     $lines = New-Object System.Collections.Generic.List[string]
@@ -255,11 +269,11 @@ if (-not $WhatIfPreference) {
     if (-not (Get-Command -Name 'gh' -ErrorAction SilentlyContinue)) {
         throw 'GitHub CLI (gh) was not found. Install it with: winget install -e --id GitHub.cli'
     }
-    & gh auth status *> $null
+    Invoke-NativeCommand { & gh auth status *> $null }
     if ($LASTEXITCODE -ne 0) {
         throw 'gh is not signed in. Run: gh auth login'
     }
-    $existingTitles = @(& gh issue list @ghArgs --state all --limit 500 --json title --jq '.[].title')
+    $existingTitles = @(Invoke-NativeCommand { & gh issue list @ghArgs --state all --limit 500 --json title --jq '.[].title' })
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not list the existing issues. Check the repository name and your access.'
     }
@@ -281,7 +295,7 @@ foreach ($task in $tasks) {
         $bodyFile = [System.IO.Path]::GetTempFileName()
         try {
             [System.IO.File]::WriteAllText($bodyFile, $body, $utf8NoBom)
-            & gh issue create @ghArgs --title $title --body-file $bodyFile
+            Invoke-NativeCommand { & gh issue create @ghArgs --title $title --body-file $bodyFile }
             if ($LASTEXITCODE -ne 0) {
                 throw "gh issue create failed for: $title"
             }
