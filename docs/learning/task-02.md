@@ -6,7 +6,7 @@ Sau task này bạn có:
 
 - Một S3 bucket chứa Terraform state: có versioning, mã hóa, chặn public, chỉ nhận HTTPS, không xóa nhầm được.
 - State của mọi tầng nằm trên S3 và có khóa: hai người (hoặc bạn và CI) không apply chồng lên nhau được.
-- AWS Budgets $20/tháng gửi email khi chi phí thật vượt 80%, hoặc dự báo vượt 100%.
+- AWS Budgets $20/tháng gửi email khi chi phí thật vượt 80% và vượt 100%, hoặc dự báo vượt 100%.
 - CI chạy `scripts/check.ps1` cho mọi pull request vào `main`.
 
 ## Agent đã tạo những file nào
@@ -53,7 +53,7 @@ Sau task này bạn có:
    ```
 
 5. Trên console S3, mở bucket và kiểm tra tab **Properties** (Bucket Versioning: Enabled; Default encryption: SSE-KMS, Bucket Key: Enabled) và tab **Permissions** (Block all public access: On; Object Ownership: Bucket owner enforced; bucket policy có `DenyInsecureTransport`).
-6. Vào **Billing and Cost Management, Budgets**: thấy `devop2-bootstrap-monthly-budget`, $20, 2 cảnh báo. Tên theo quy ước `devop2-<env>-<thành phần>` với môi trường `bootstrap` (QA R2-02). Tên mới còn tránh lỗi trùng tên nếu máy cũ từng tạo budget `devop2-monthly-cost`: budget đó vẫn còn trên AWS dù state đã mất. Nếu còn thấy budget cũ đó, nó không có trong state, và bạn sẽ nhận email cảnh báo hai lần; báo TL trước khi xóa nó trên console.
+6. Vào **Billing and Cost Management, Budgets**: thấy `devop2-bootstrap-monthly-budget`, $20, 3 cảnh báo (ACTUAL 80%, ACTUAL 100%, FORECASTED 100%; cảnh báo ACTUAL 100% có từ rà soát ngày 2026-12-24). Tên theo quy ước `devop2-<env>-<thành phần>` với môi trường `bootstrap` (QA R2-02). Tên mới còn tránh lỗi trùng tên nếu máy cũ từng tạo budget `devop2-monthly-cost`: budget đó vẫn còn trên AWS dù state đã mất. Nếu còn thấy budget cũ đó, nó không có trong state, và bạn sẽ nhận email cảnh báo hai lần; báo TL trước khi xóa nó trên console.
 
 Nếu `terraform init` báo `wsarecv: An established connection was aborted`, chạy `$env:GODEBUG = "http2client=0"` rồi init lại (xem runbook).
 
@@ -103,7 +103,7 @@ Làm theo mục "Verify state locking" trong runbook. Chụp màn hình lỗi `E
 
 **SSE-KMS với key `aws/s3` và Bucket Key.** Object được mã hóa bằng KMS key do AWS quản lý, không tốn phí key. Bucket Key giảm số lần gọi KMS (mỗi lần gọi đều tính tiền) bằng cách dùng một key trung gian ở mức bucket. Cập nhật sau rà soát ngày 2026-12-24: khối `backend "s3"` không đặt `encrypt = true`, vì khi không có `kms_key_id`, Terraform gửi header `AES256` với file state và file lock, và header đó ghi đè cách mã hóa mặc định của bucket bằng SSE-S3. Không có header, S3 dùng SSE-KMS mặc định của bucket cho cả state (ADR 0002, mục "Update 2026-12-24").
 
-**Budget và credit.** Mặc định AWS Budgets trừ credit vào chi phí. Bạn còn $200 credit nên chi phí hiện gần $0, và budget sẽ không bao giờ báo. `cost_types { include_credit = false }` làm budget tính trên chi phí thật trước khi trừ credit. ACTUAL 80% báo khi đã tiêu $16; FORECASTED 100% báo khi AWS dự đoán cả tháng sẽ vượt $20.
+**Budget và credit.** Mặc định AWS Budgets trừ credit vào chi phí. Bạn còn $200 credit nên chi phí hiện gần $0, và budget sẽ không bao giờ báo. `cost_types { include_credit = false }` làm budget tính trên chi phí thật trước khi trừ credit. ACTUAL 80% báo khi đã tiêu $16; ACTUAL 100% báo khi đã tiêu quá $20; FORECASTED 100% báo khi AWS dự đoán cả tháng sẽ vượt $20. AWS cần khoảng 5 tuần dữ liệu sử dụng mới tính được dự báo, nên ở tài khoản mới cảnh báo FORECASTED chưa bắn được; mỗi cảnh báo ACTUAL chỉ gửi một lần mỗi kỳ ([AWS Budgets best practices](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-best-practices.html), mục "Setting budget alerts", tra ngày 2026-12-24). Vì vậy có thêm cảnh báo ACTUAL 100%: thiếu nó, những tuần đầu bạn chỉ nhận một email ở $16 và không có email nào khi chi phí vượt $20.
 
 **Test với mock provider.** `mock_provider "aws" {}` thay AWS bằng provider giả: Terraform plan và apply như thật nhưng không gọi API nào. Thuộc tính computed (ARN, ID) là chuỗi ngẫu nhiên 8 ký tự. Vì vậy output `id` của module lấy từ `bucket` (giá trị bạn đặt), thay vì `id` do AWS sinh ra; ngoài đời hai giá trị này giống nhau. Provider `random` chạy thật nên test kiểm tra được hậu tố là 6 ký tự hex.
 

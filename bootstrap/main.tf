@@ -170,6 +170,20 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.budget_email]
   }
 
+  # AWS needs about 5 weeks of usage data before it sends forecast alerts,
+  # and it sends an actual alert only once per budget period (AWS Billing and
+  # Cost Management User Guide, "Best practices for AWS Budgets", "Setting
+  # budget alerts", read 2026-12-24). Without this alert, a new account would
+  # get one email at 80 percent and none when the actual cost passes the
+  # budget.
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.budget_email]
+  }
+
   notification {
     comparison_operator        = "GREATER_THAN"
     threshold                  = 100

@@ -106,7 +106,7 @@ Expected, for comparison: the total is the sum of the sessions of section 7 plus
 
 | Control | Where | Effect |
 |---|---|---|
-| AWS Budgets, 20 USD per month, credits excluded, emails at 80% of the actual cost and at 100% of the forecast | `bootstrap/main.tf`, `aws_budgets_budget.monthly` (Task 2) | The owner hears about the cost while promotional credits still pay for it |
+| AWS Budgets, 20 USD per month, credits excluded, emails at 80% and at 100% of the actual cost and at 100% of the forecast | `bootstrap/main.tf`, `aws_budgets_budget.monthly` (Task 2) | The owner hears about the cost while promotional credits still pay for it. AWS needs about 5 weeks of usage data before it sends forecast alerts, so in a new account the 100% actual alert is the one that reports the cost passing the budget ([best practices for AWS Budgets](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-best-practices.html), "Setting budget alerts", read 2026-12-24) |
 | One NAT gateway in dev, shared by both AZs | `envs/dev/terraform.tfvars`, `single_nat_gateway = true`; ADR 0003 | 0.064 USD per hour less than one per AZ |
 | S3 gateway endpoint for the private subnets | `modules/network`, `aws_vpc_endpoint.s3` (Task 4) | No charge for the endpoint; release downloads and other S3 traffic skip the NAT data processing charge of 0.059 USD per GB |
 | Teardown at the end of every session; only `bootstrap/` stays | `docs/runbook.md`, "End-of-session checklist" and "Tear down prod (Task 11)" | An environment bills only for the hours of a session |

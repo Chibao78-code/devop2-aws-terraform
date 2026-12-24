@@ -66,8 +66,8 @@ run "creates_state_bucket_and_budget" {
   }
 
   assert {
-    condition     = length(aws_budgets_budget.monthly.notification) == 2
-    error_message = "The budget must have exactly two notifications."
+    condition     = length(aws_budgets_budget.monthly.notification) == 3
+    error_message = "The budget must have exactly three notifications."
   }
 
   assert {
@@ -81,6 +81,22 @@ run "creates_state_bucket_and_budget" {
       contains(n.subscriber_email_addresses, var.budget_email)
     ])
     error_message = "The budget must email budget_email, and only that address, when actual cost is greater than 80 percent."
+  }
+
+  # AWS needs about 5 weeks of usage data before it sends forecast alerts, so
+  # in the first weeks only an ACTUAL alert reports the cost passing the
+  # budget (AWS Budgets best practices, "Setting budget alerts").
+  assert {
+    condition = anytrue([
+      for n in aws_budgets_budget.monthly.notification :
+      n.notification_type == "ACTUAL" &&
+      n.comparison_operator == "GREATER_THAN" &&
+      n.threshold == 100 &&
+      n.threshold_type == "PERCENTAGE" &&
+      length(n.subscriber_email_addresses) == 1 &&
+      contains(n.subscriber_email_addresses, var.budget_email)
+    ])
+    error_message = "The budget must email budget_email, and only that address, when actual cost is greater than 100 percent."
   }
 
   assert {
