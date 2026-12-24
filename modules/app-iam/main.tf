@@ -63,9 +63,12 @@ resource "aws_iam_role_policy_attachment" "ssm" {
 # No kms:Decrypt: the bucket encrypts with the AWS managed key aws/s3. The key
 # policy of every AWS managed key allows all principals in the account to use
 # the key through the service that created it (kms:CallerAccount and
-# kms:ViaService; AWS KMS Developer Guide, "AWS KMS condition keys"). The S3
-# GetObject reference also mentions kms:Decrypt in identity-based policies, so
-# the first real download in Task 9 confirms this.
+# kms:ViaService; AWS KMS Developer Guide, "AWS KMS condition keys"). The
+# permissions boundary of the role (devop2-workload-boundary in bootstrap/)
+# allows kms:Decrypt through S3, so it does not cap that grant. The S3
+# GetObject reference also mentions kms:Decrypt in identity-based policies,
+# so the first real download confirms this; README.md says what to change if
+# it fails.
 resource "aws_iam_role_policy" "artifacts" {
   name = "read-app-releases"
   role = aws_iam_role.this.name

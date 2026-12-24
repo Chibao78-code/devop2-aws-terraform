@@ -74,13 +74,15 @@ run "workload_boundary_allows_only_the_app_role_permissions" {
   }
 
   # No Deny, NotAction or NotResource: a boundary only sets the upper limit,
-  # and NotAction would allow everything that is not listed.
+  # and NotAction would allow everything that is not listed. Only the KMS
+  # statement has a Condition, which narrows it.
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
-      s.Effect == "Allow" && length(setsubtract(toset(keys(s)), toset(["Sid", "Effect", "Action", "Resource"]))) == 0
+      s.Effect == "Allow" && length(setsubtract(toset(keys(s)), toset(["Sid", "Effect", "Action", "Resource", "Condition"]))) == 0 &&
+      (!can(s.Condition) || tolist(flatten([s.Action])) == tolist(["kms:Decrypt"]))
     ])
-    error_message = "Every statement of the boundary must be a plain Allow with Sid, Effect, Action and Resource only."
+    error_message = "Every statement of the boundary must be a plain Allow with Sid, Effect, Action and Resource; only the kms:Decrypt statement may add a Condition."
   }
 
   assert {
@@ -113,8 +115,30 @@ run "workload_boundary_allows_only_the_app_role_permissions" {
       "ec2messages:GetMessages",
       "ec2messages:SendReply",
       "s3:GetObject",
+      "kms:Decrypt",
     ])
-    error_message = "The boundary must allow exactly the actions of AmazonSSMManagedInstanceCore and s3:GetObject."
+    error_message = "The boundary must allow exactly the actions of AmazonSSMManagedInstanceCore, s3:GetObject and kms:Decrypt."
+  }
+
+  # The release zips are encrypted with the AWS managed key aws/s3, whose
+  # key policy lets principals of the account decrypt through S3. A boundary
+  # without kms:Decrypt would cap that grant for the app role. The statement
+  # names keys of this account and Region only, and only for requests that
+  # S3 makes on behalf of a caller of this account.
+  assert {
+    condition = length([
+      for s in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : s
+      if contains(flatten([s.Action]), "kms:Decrypt") &&
+      tolist(flatten([s.Action])) == tolist(["kms:Decrypt"]) &&
+      tolist(flatten([s.Resource])) == tolist(["arn:aws:kms:ap-southeast-1:123456789012:key/*"]) &&
+      try(s.Condition, null) == {
+        StringEquals = {
+          "kms:ViaService"    = "s3.ap-southeast-1.amazonaws.com"
+          "kms:CallerAccount" = "123456789012"
+        }
+      }
+    ]) == 1
+    error_message = "The boundary must allow kms:Decrypt alone, on arn:<partition>:kms:<region>:<account>:key/*, only with kms:ViaService = s3.<region>.amazonaws.com and kms:CallerAccount = <account>."
   }
 
   # A role under the boundary can never get an IAM permission, whatever

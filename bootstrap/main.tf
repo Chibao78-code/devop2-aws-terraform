@@ -358,8 +358,9 @@ locals {
 # a boundary has only the permissions that both its own policies and the
 # boundary allow (IAM User Guide, "Permissions boundaries for IAM entities").
 # The boundary allows what the app role of modules/app-iam needs and nothing
-# more: Session Manager and reading releases. It has no IAM action, so a
-# role under it can never create or change another role.
+# more: Session Manager, reading releases and decrypting them through S3. It
+# has no IAM action, so a role under it can never create or change another
+# role.
 #
 # The first three statements are the actions of the AWS managed policy
 # AmazonSSMManagedInstanceCore, policy version v2, with Resource "*" as in
@@ -430,6 +431,29 @@ resource "aws_iam_policy" "workload_boundary" {
         Effect   = "Allow"
         Action   = "s3:GetObject"
         Resource = "${local.artifacts_bucket_arn}/app/*"
+      },
+      {
+        # The release zips are encrypted with the AWS managed key aws/s3
+        # (modules/secure-bucket). Its key policy lets every principal of the
+        # account decrypt through S3, and the app role has no kms:Decrypt in
+        # its own policies. A role with a boundary has only the permissions
+        # that the boundary also allows (IAM User Guide, "Permissions
+        # boundaries for IAM entities"), so without this statement the
+        # boundary could cap the key policy grant and the release download
+        # would fail. The statement grants nothing by itself. It covers only
+        # keys of this account and Region, and only requests that S3 makes
+        # for a caller of this account (AWS KMS condition keys
+        # kms:ViaService and kms:CallerAccount).
+        Sid      = "DecryptReleasesThroughS3"
+        Effect   = "Allow"
+        Action   = "kms:Decrypt"
+        Resource = "arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"
+        Condition = {
+          StringEquals = {
+            "kms:ViaService"    = "s3.${local.region}.amazonaws.com"
+            "kms:CallerAccount" = local.account_id
+          }
+        }
       },
     ]
   })
