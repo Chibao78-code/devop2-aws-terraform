@@ -68,30 +68,34 @@ Click **Confirm subscription** in the email from AWS Notifications.
 (paste the table)
 ```
 
-- [ ] Four alarms: `UnHealthyHostCount`, `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count`, `CPUUtilization`
+- [ ] Four alarms: `HealthyHostCount`, `HTTPCode_Target_5XX_Count`, `HTTPCode_ELB_5XX_Count`, `CPUUtilization`
 - [ ] Each alarm has 1 ALARM action and 1 OK action, both on the topic `devop2-alerts` (check in the console, **Actions** tab)
 - [ ] After the instances are healthy, every alarm is in the OK state
 
 ## OK emails after the deployment
 
-Every deployment that creates the alarms sends up to four OK emails, one per alarm that leaves `INSUFFICIENT_DATA`: three in the first minutes, and the CPU alarm after about 10 minutes. They report no incident. Record them here, so they are not mistaken for the OK email of the drill. Tell them apart by the previous state in the email (`OldStateValue` in the notification): `INSUFFICIENT_DATA` after a deployment, `ALARM` at the end of an incident. Which line of the plain-text email shows the previous state is to verify on the first email.
+Every deployment that creates the alarms sends up to four OK emails, one per alarm that leaves `INSUFFICIENT_DATA`: the two 5XX alarms within a few minutes, `devop2-dev-low-healthy-hosts` when the first instances pass the health check, and the CPU alarm after about 10 minutes. They report no incident. Record them here, so they are not mistaken for the emails of the drill. Tell them apart by the previous state in the email (`OldStateValue` in the notification): `INSUFFICIENT_DATA` after a deployment, `ALARM` at the end of an incident. Which line of the plain-text email shows the previous state is to verify on the first email.
 
-| Alarm | Time of the OK email | Previous state in the email |
-|---|---|---|
-| `devop2-dev-unhealthy-hosts` | | |
-| `devop2-dev-target-5xx` | | |
-| `devop2-dev-elb-5xx` | | |
-| `devop2-dev-cpu-high` | | |
+A deployment that creates the alarms together with the first instances, as a plan from an empty dev state does, can also send one ALARM email of `devop2-dev-low-healthy-hosts`: the instances register in the target group while they still boot, so fewer than 2 targets are healthy for a few minutes. Its OK email then follows when the instances pass the health check, with the previous state `ALARM`. This pair belongs to the deployment, not to an incident (`modules/monitoring/README.md`, "Alarms"; `docs/runbook.md`, "Alert topic and alarms (Task 12)").
 
-- [ ] Each row shows the previous state `INSUFFICIENT_DATA`, or says "not received"
+| Alarm | ALARM or OK | Time of the email | Previous state in the email |
+|---|---|---|---|
+| `devop2-dev-low-healthy-hosts` | ALARM, if one arrives | | |
+| `devop2-dev-low-healthy-hosts` | OK | | |
+| `devop2-dev-target-5xx` | OK | | |
+| `devop2-dev-elb-5xx` | OK | | |
+| `devop2-dev-cpu-high` | OK | | |
+
+- [ ] Each OK row shows the previous state `INSUFFICIENT_DATA`, or says "not received". Exception: the OK row of `devop2-dev-low-healthy-hosts` shows `ALARM` when its ALARM row has an email
+- [ ] State of `devop2-dev-low-healthy-hosts` after 15 minutes without requests to the load balancer (the `describe-alarms` command in "dev plan and apply"): ___. `OK` means that the load balancer publishes `HealthyHostCount` without traffic; `INSUFFICIENT_DATA` means that it does not, and the alarm then sends no email on an idle environment (to verify). If it is `INSUFFICIENT_DATA`, tell the tech lead before the drill below, which starts only when the alarm is `OK`
 
 ## Alarm drill: stop the app on one instance
 
-Follow `docs/learning/task-12.md`, step 3, and `docs/runbook.md`, "Alarm drill: stop the app on one instance". Start only when `devop2-dev-unhealthy-hosts` is `OK` and the OK emails of the deployment (above) have arrived.
+Follow `docs/learning/task-12.md`, step 3, and `docs/runbook.md`, "Alarm drill: stop the app on one instance". Start only when `devop2-dev-low-healthy-hosts` is `OK` and the emails of the deployment (above) have arrived.
 
 ### 1. Suspend the replacement of unhealthy instances
 
-This command changes AWS; run it yourself. While `ReplaceUnhealthy` is suspended, the group marks the drill instance unhealthy but does not replace it, so the alarm sees the unhealthy target for long enough.
+This command changes AWS; run it yourself. While `ReplaceUnhealthy` is suspended, the group marks the drill instance unhealthy but does not replace it. Stopping the app on one instance then leaves 1 healthy target, below the minimum of 2 (`asg_min_size` in `envs/dev/terraform.tfvars`), so `devop2-dev-low-healthy-hosts` fires after 2 periods of 60 seconds and stays in ALARM until you start the app again.
 
 ```text
 > aws autoscaling suspend-processes --auto-scaling-group-name devop2-dev-app --scaling-processes ReplaceUnhealthy --region ap-southeast-1
@@ -136,7 +140,7 @@ Right after the OK email of the drill. This command changes AWS; run it yourself
 (paste the output. Expected: nothing)
 ```
 
-After the resume, the group may replace the drill instance, because it marked it unhealthy while the process was suspended. That is expected and sends no new ALARM email. Stop the request loop with Ctrl+C.
+After the resume, the group may replace the drill instance, because it marked it unhealthy while the process was suspended. It terminates that instance before it launches the new one, so 1 target is healthy until the new instance has booted. A second ALARM email and its OK email of `devop2-dev-low-healthy-hosts` can follow while the group replaces the drill instance; record them in the table below. That is expected. Stop the request loop with Ctrl+C.
 
 ### Times
 
@@ -145,12 +149,14 @@ After the resume, the group may replace the drill instance, because it marked it
 | `ReplaceUnhealthy` suspended | |
 | `systemctl stop app` (instance ID: `i-...`) | |
 | Target unhealthy in the target group | |
-| ALARM email of `devop2-dev-unhealthy-hosts` received | |
+| ALARM email of `devop2-dev-low-healthy-hosts` received | |
 | `systemctl start app` | |
 | Target healthy again | |
 | OK email of the drill received (previous state `ALARM`) | |
 | `ReplaceUnhealthy` resumed | |
 | Drill instance replaced after the resume, if it happened (new instance ID: `i-...`) | |
+| Second ALARM email during the replacement, if any | |
+| Second OK email after the replacement is healthy, if any | |
 
 - [ ] Screenshot of the ALARM email, with the email address and the account ID cut out
 - [ ] Screenshot of the OK email of the drill, showing the previous state `ALARM`, with the same cuts

@@ -141,7 +141,12 @@ Step 4, after the state move. Read-only. The query leaves out `SSEKMSKeyId`, whi
 
 Fields: AWS CLI reference of [head-object](https://docs.aws.amazon.com/cli/latest/reference/s3api/head-object.html), output `ServerSideEncryption` and `BucketKeyEnabled`.
 
-- [ ] `ServerSideEncryption` is `aws:kms` (SSE-KMS, the default encryption of the bucket; expected value to verify on the first run). `AES256` means SSE-S3: tell the tech lead.
+The backend blocks set no `encrypt` argument, so S3 encrypts the state and lock objects with the default encryption of the state bucket: SSE-KMS with the AWS managed key `aws/s3` and S3 Bucket Keys (`docs/runbook.md`, "Backend configuration file"; ADR 0002, "Update 2026-12-24"). Expected output: `aws:kms` and `True`.
+
+- [ ] `ServerSideEncryption` is `aws:kms`
+- [ ] `BucketKeyEnabled` is `True`
+
+If `ServerSideEncryption` reads `AES256` (SSE-S3), the backend still sends an encryption header: tell the tech lead.
 
 ## Final cleanup
 

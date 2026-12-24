@@ -54,7 +54,7 @@ Paste the Summary section of the last full run on this branch (no `-Skip*` switc
 - [ ] Default encryption: SSE-KMS, Bucket Key enabled
 - [ ] Block all public access: On
 - [ ] Object Ownership: Bucket owner enforced
-- [ ] Bucket policy contains `DenyInsecureTransport`
+- [ ] Bucket policy contains `DenyInsecureTransport` and `DenyAccessPoints`
 - [ ] Systems Manager, **Parameter Store**: `/devop2/artifacts-bucket-name`, type String, value equal to the bucket name
 
 CLI alternative for the parameter. The selected fields contain no account ID; without `--query`, the output includes the ARN of the parameter.

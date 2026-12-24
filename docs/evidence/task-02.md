@@ -27,7 +27,7 @@ Mask the 12-digit account ID (for example `1234********`) before committing this
 - [ ] Default encryption: SSE-KMS, Bucket Key enabled
 - [ ] Block all public access: On
 - [ ] Object Ownership: Bucket owner enforced
-- [ ] Bucket policy contains `DenyInsecureTransport`
+- [ ] Bucket policy contains `DenyInsecureTransport` and `DenyAccessPoints`
 
 ## State migration
 
@@ -48,7 +48,7 @@ Mask the 12-digit account ID (for example `1234********`) before committing this
 
 ## Budget
 
-- [ ] `devop2-bootstrap-monthly-budget` visible in Billing and Cost Management, Budgets: 20 USD, two alerts
+- [ ] `devop2-bootstrap-monthly-budget` visible in Billing and Cost Management, Budgets: 20 USD, three alerts: 80% of actual cost, 100% of actual cost and 100% of forecasted cost
 
 ## Pull request
 
