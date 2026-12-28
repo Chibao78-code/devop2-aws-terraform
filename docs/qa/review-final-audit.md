@@ -73,7 +73,7 @@ Severity scale, as in `docs/qa/review-task-02.md`:
 
 ### 2.1 Quality gate and parsers
 
-From the repository root, at `4341f51` before QA, and again with the QA tests and this review staged:
+From the repository root, at `4341f51` before QA, and again at `cc6e4ab` with the QA tests and this review committed (the scratch files of section 5 present and emptied):
 
 ```text
 PS> $env:TF_PLUGIN_CACHE_DIR = 'C:\Users\a\Downloads\New folder\devop2-aws-terraform\.terraform\plugin-cache'; powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/check.ps1
@@ -98,7 +98,7 @@ All checks passed.
 
 PS> checkov --config-file .checkov.yaml --compact --quiet
 terraform scan results:
-Passed checks: 179, Failed checks: 0, Skipped checks: 28
+Passed checks: 179, Failed checks: 0, Skipped checks: 28   (before and after QA)
 
 PS app> node --test --test-reporter=tap
 # tests 199   # pass 199   # fail 0         (before QA)
