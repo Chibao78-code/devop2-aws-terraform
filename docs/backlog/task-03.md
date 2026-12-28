@@ -27,7 +27,7 @@ No README problem is solved directly by this task. It builds the base that later
   - Outputs: `vpc_id`, `vpc_cidr` and `public_subnet_ids`. The subnet IDs are listed in the same order as `azs`.
   - Module README: purpose, inputs, outputs, example.
 - Root `envs/dev`:
-  - `terraform.tf`: `required_version`, the providers, and `backend "s3"` with the Task 02 bucket, `key = "dev/terraform.tfstate"`, `use_lockfile = true` and `encrypt = true`.
+  - `terraform.tf`: `required_version`, the providers, and `backend "s3"` with the Task 02 bucket, `key = "dev/terraform.tfstate"`, `use_lockfile = true` (the first version also set `encrypt = true`; since withdrawn: the backend blocks set no `encrypt`, so the state gets the bucket default SSE-KMS; ADR 0002, "Update 2026-12-24").
   - `providers.tf`: `default_tags` with `Environment = "dev"`.
   - `variables.tf` and `terraform.tfvars`: `azs`, `owner`, `repository_url`, and the dev CIDRs from the IP plan in `docs/conventions.md`.
   - `main.tf` calls `module "network"`. `outputs.tf` exposes its outputs.

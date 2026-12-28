@@ -137,7 +137,7 @@ Nêu lệnh chính xác, tác động, cách hoàn tác, rồi chờ người d�
 - **Branch:** `task-NN-short-name`, ví dụ `task-03-network-public` (`docs/conventions.md:13`).
 - **Commit:** Conventional Commits, ví dụ `feat(network): add public subnets` (`docs/conventions.md:14`).
 - **PR:** dùng `.github/pull_request_template.md`, ghi `Closes #<số issue>`. Job CI `checks` phải xanh. Người dùng duyệt và merge.
-- **Secret:** email qua `TF_VAR_*`; ARN các role CI lưu trong GitHub repository variables (`docs/conventions.md:81`).
+- **Secret:** email qua `TF_VAR_*`; ARN các role CI lưu trong GitHub repository secrets, vì log công khai in nguyên văn giá trị của variable (`docs/conventions.md:81`).
 - **Checkov:** check nào bỏ qua thì có comment trong resource và có dòng trong `docs/adr/0007-checkov-exceptions.md` (`docs/conventions.md:82`).
 - **Line ending:** LF cho mọi file text (`.gitattributes`, `.editorconfig`).
 

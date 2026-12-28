@@ -294,13 +294,8 @@ const history = [
 ];
 
 // Known problems of the review. Remove an entry when its line is fixed.
-const knownProblems = [
-  'role ARN as repository variable: bootstrap/outputs.tf: Store it only in the GitHub repository variable AWS_PLAN_ROLE_ARN', // RA-01
-  'role ARN as repository variable: bootstrap/outputs.tf: Store it only in the GitHub repository variable AWS_APPLY_DEV_ROLE_ARN', // RA-01
-  'role ARN as repository variable: bootstrap/outputs.tf: Store it only in the GitHub repository variable AWS_APPLY_PROD_ROLE_ARN', // RA-01
-  'role ARN as repository variable: docs/conventions.md: CI role ARNs live in GitHub repository variables', // RA-02
-  'backend with encrypt = true: docs/backlog/task-03.md: `use_lockfile = true` and `encrypt = true`', // RA-03
-];
+// RA-01, RA-02 and RA-03 were fixed by the tech lead on 2026-12-24.
+const knownProblems = [];
 
 function contradictionsOf(fileTexts) {
   const found = [];

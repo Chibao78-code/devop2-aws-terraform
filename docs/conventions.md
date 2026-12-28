@@ -78,7 +78,7 @@ Every module in `modules/` contains:
 - Write IAM and bucket policies with `jsonencode()`, so tests can read them.
 - Use `for_each` keyed by a stable name (for example the AZ) for resources that have an identity. Use `count` only for on/off switches.
 - Pass Availability Zones in as variables instead of reading them from a data source, so module tests run without AWS.
-- Never commit secrets, state files, plan files, email addresses or account IDs. Emails come from `TF_VAR_*` environment variables. CI role ARNs live in GitHub repository variables.
+- Never commit secrets, state files, plan files, email addresses or account IDs. Emails come from `TF_VAR_*` environment variables. CI role ARNs live in GitHub repository secrets, because GitHub prints the inputs of every step, and variables unmasked, in the public job logs.
 - A skipped Checkov check needs an inline comment, `# checkov:skip=<CHECK_ID>: <reason>`, and an entry in the exceptions ADR.
 
 ## Workflow

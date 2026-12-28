@@ -388,7 +388,7 @@ resource "aws_iam_policy" "workload_boundary" {
   # checkov:skip=CKV_AWS_290: False positive, as for CKV_AWS_355. The write actions without constraints (ssm:PutInventory, ssm:UpdateInstanceInformation, ec2messages:*) are those of AmazonSSMManagedInstanceCore, which the SSM Agent needs.
   # checkov:skip=CKV_AWS_288: False positive, as for CKV_AWS_355. ssm:GetParameter and ssm:GetParameters on "*" come from AmazonSSMManagedInstanceCore; the boundary only caps the app role, it does not add them.
   name        = "devop2-workload-boundary"
-  description = "Permissions boundary for the roles that CI deployments create: Session Manager and reading app releases. No IAM action."
+  description = "Permissions boundary for the roles that CI deployments create: Session Manager, reading app releases, and decrypting them through S3. No IAM action."
 
   policy = jsonencode({
     Version = "2012-10-17"

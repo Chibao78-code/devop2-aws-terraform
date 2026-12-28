@@ -1,5 +1,5 @@
 output "state_bucket_name" {
-  description = "Name of the S3 bucket that stores Terraform state. Use it in every backend \"s3\" block."
+  description = "Name of the S3 bucket that stores Terraform state. Write it into backend.hcl in bootstrap/, envs/dev and envs/prod, and into the GitHub repository variable TF_STATE_BUCKET."
   value       = module.state_bucket.id
 }
 
@@ -23,19 +23,19 @@ output "github_oidc_provider_arn" {
 }
 
 output "ci_plan_role_arn" {
-  description = "ARN of the role devop2-ci-plan. Contains the account ID. Store it only in the GitHub repository variable AWS_PLAN_ROLE_ARN; never paste it unmasked into a file, the evidence or a chat."
+  description = "ARN of the role devop2-ci-plan. Contains the account ID. Store it only in the GitHub repository secret AWS_PLAN_ROLE_ARN; never paste it unmasked into a file, the evidence or a chat."
   value       = aws_iam_role.ci_plan.arn
   sensitive   = true
 }
 
 output "ci_apply_dev_role_arn" {
-  description = "ARN of the role devop2-ci-apply-dev. Contains the account ID. Store it only in the GitHub repository variable AWS_APPLY_DEV_ROLE_ARN."
+  description = "ARN of the role devop2-ci-apply-dev. Contains the account ID. Store it only in the GitHub repository secret AWS_APPLY_DEV_ROLE_ARN."
   value       = aws_iam_role.ci_apply["dev"].arn
   sensitive   = true
 }
 
 output "ci_apply_prod_role_arn" {
-  description = "ARN of the role devop2-ci-apply-prod. Contains the account ID. Store it only in the GitHub repository variable AWS_APPLY_PROD_ROLE_ARN."
+  description = "ARN of the role devop2-ci-apply-prod. Contains the account ID. Store it only in the GitHub repository secret AWS_APPLY_PROD_ROLE_ARN."
   value       = aws_iam_role.ci_apply["prod"].arn
   sensitive   = true
 }
